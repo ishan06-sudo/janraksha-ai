@@ -42,7 +42,8 @@ def test_smoke_evidence_and_safe_escape_survive_degraded_providers():
     assert any("floor and room" in item.text for item in result.checklist)
     assert any("nothing serious" in item.excerpt for item in result.evidence)
     assert any("lift is working" in item.excerpt for item in result.evidence)
-    assert all(item.state == "USER_REPORTED" for item in result.evidence)
+    assert {item.state for item in result.evidence if item.kind == "opinion"} == {"UNVERIFIED"}
+    assert all(item.state == "USER_REPORTED" for item in result.evidence if item.kind != "opinion")
 
 
 def test_clarifications_are_versioned_idempotent_and_do_not_erase_danger(client):
@@ -83,7 +84,7 @@ def test_multi_hazard_plan_preserves_uncertainty_and_resolves_conflicting_routes
     assert result.people_affected is None
     assert result.people_count_basis == "Around 12 people"
     assert result.answer_now and "cannot establish a safe way out" in result.answer_now
-    assert result.next_question and result.next_question.id == "breathing"
+    assert result.next_question and result.next_question.id == "location"
     assert result.checklist[0].action_id == "contact-112"
     assert all("Use the stairs" not in item.text for item in result.checklist)
     assert {"immediate", "avoid", "communicate", "secondary"} <= {item.group for item in result.checklist}
@@ -131,6 +132,74 @@ def test_obstructed_route_answer_changes_the_action_plan(client):
     assert "cannot establish a safe way out" in response["answer_now"]
     assert all("Use the stairs" not in action["text"] for action in response["checklist"])
     assert response["timeline"][-1]["kind"] == "Clarification"
+
+
+def test_breathing_answer_escalates_medical_hazard_and_links_immediate_action(client):
+    value = submit(client, "A visitor is wheezing. Do we need an ambulance?", location="Test Hall").json()
+    assert value["priority"] == "P1"
+    assert value["next_question"]["id"] == "breathing"
+    response = client.post(
+        f'/api/v1/incidents/{value["id"]}/answers', headers=headers(client, version=1),
+        json={"question": "breathing", "answer": "No"},
+    ).json()
+    assert response["priority"] == "P0"
+    assert response["hazards"][0]["priority"] == "P0"
+    assert response["next_question"] is None
+    assert "not breathing normally" in response["answer_now"]
+    assert any(action["group"] == "immediate" and "answer-breathing" in action["evidence_ids"]
+               for action in response["checklist"])
+
+
+def test_electrical_and_occupant_exposure_use_separate_evidence():
+    report = Submission(text=(
+        "Water is rising inside the flooded stairwell. Children are inside and the stairwell is blocked. "
+        "A power cable fell into the water. An older adult is wheezing. "
+        "We need an ambulance, temporary shelter, food, drinking water and transport. "
+        "A neighbour says the whole building collapsed. Should we switch off the breaker?"
+    ), location="Test Lane", consent=True)
+    result = analyze("local", 1, datetime.now(UTC), "incident", report, None, None,
+                     Feed(state="unavailable", checked_at=None, alerts=[]))
+    hazards = {item.category: item for item in result.hazards}
+    assert hazards["electrical"].priority == "P0"
+    assert hazards["flood"].priority == "P0"
+    assert hazards["medical"].priority == "P1"
+    assert "infrastructure" not in hazards
+    assert {"rescue", "medical", "water", "food", "shelter", "transport"} <= set(result.needs)
+    assert result.answer_now and "energized" in result.answer_now
+    assert result.language == "English"
+    assert any(entry.state == "UNVERIFIED" and "neighbour says" in entry.excerpt for entry in result.evidence)
+
+
+def test_gemini_substring_cannot_drop_attribution_or_negation():
+    from backend.app.models import Claim
+
+    from .conftest import extracted
+
+    text = "A colleague heard there is a live wire in the lobby. No one is trapped. The street is blocked."
+    extraction = extracted(text, incident_category="electrical", extracted_claims=[
+        Claim(kind="hazard", statement="There is a live wire", excerpt="a live wire in the lobby",
+              source_id="report-text", warning_category=None),
+        Claim(kind="person", statement="Trapped", excerpt="trapped", source_id="report-text", warning_category=None),
+    ])
+    report = Submission(text=text, consent=True)
+    result = analyze("provider", 1, datetime.now(UTC), "incident", report, extraction, "mock",
+                     Feed(state="not_applicable", checked_at=None, alerts=[]))
+    assert result.priority != "P0"
+    assert not {"electrical", "stranded"} & {item.category for item in result.hazards}
+    assert result.evidence[0].state == "UNVERIFIED"
+    assert result.evidence[0].excerpt.startswith("A colleague heard")
+
+
+@pytest.mark.parametrize(("text", "language"), [
+    ("पानी बढ़ रहा है। लोग फंसे हुए हैं।", "Hindi"),
+    ("ବନ୍ୟା ହୋଇଛି।", "Odia"),
+    ("বন্যা হয়েছে।", "Bengali"),
+    ("Paani badh raha hai, madad chahiye.", "Hinglish"),
+])
+def test_fallback_recognizes_input_language(text, language):
+    result = analyze("language", 1, datetime.now(UTC), "incident", Submission(text=text, consent=True), None, None,
+                     Feed(state="not_applicable", checked_at=None, alerts=[]))
+    assert result.language == language
 
 
 @pytest.mark.parametrize("kind", ["image", "audio"])

@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { categories, responseOptions, severityLabels, states } from './api'
 import type { Result } from './api'
 
-type Item = {id: string; title: string; detail: string; links: string[]; url?: string}
+type Item = {id: string; title: string; detail: string; links: string[]; url?: string; priority?: string; badge?: string}
+
+function excerptTitle(text: string) {
+  return text.length > 84 ? text.slice(0, 81).replace(/\s+\S*$/, '') + '…' : text
+}
 
 export function EvidenceGraph({result}: {result: Result}) {
   const [selected, select] = useState('')
@@ -16,7 +20,8 @@ export function EvidenceGraph({result}: {result: Result}) {
   const evidence = result.evidence.filter(item => filter === 'all' || refs.has(item.evidence_id ?? ''))
   const evidenceNodes: Item[] = evidence.map((item, index) => ({
     id: item.evidence_id ?? 'e' + index,
-    title: (item.kind?.replaceAll('_', ' ') ?? 'Claim') + ' ' + (index + 1),
+    title: excerptTitle(item.excerpt || item.claim),
+    badge: states[item.state] ?? item.state,
     detail: [item.excerpt || item.claim, item.source_type + ' · ' + (states[item.state] ?? item.state), item.explanation].join('\n\n'),
     links: [...hazards.filter(hazard => hazard.evidence_ids.includes(item.evidence_id ?? '')).map(hazard => hazard.id),
       ...result.checklist.filter(action => action.evidence_ids?.includes(item.evidence_id ?? ''))
@@ -27,7 +32,7 @@ export function EvidenceGraph({result}: {result: Result}) {
     id: 'input-' + source, title: source, detail: 'Evidence recorded from this input or official source.',
     links: evidenceNodes.filter((_, index) => evidence[index].source_type === source).map(item => item.id),
   }))
-  const official: Item[] = result.warnings.map(item => ({
+  const official: Item[] = result.warnings.filter(item => filter === 'all' || hazards.some(hazard => hazard.category === item.category)).map(item => ({
     id: 'source-' + item.external_id, title: item.authority, detail: item.headline + '\n\n' + item.area, url: item.url, links: [],
   }))
   const actionNodes: Item[] = result.checklist.filter(item => filter === 'all' || item.hazard_ids?.includes(filter)).map((item, index) => ({
@@ -41,6 +46,7 @@ export function EvidenceGraph({result}: {result: Result}) {
     {label: 'Evidence', items: evidenceNodes},
     {label: 'Hazards', items: hazards.map(item => ({
       id: item.id, title: categories[item.category] + ' · ' + severityLabels[item.priority],
+      priority: item.priority,
       detail: [item.subtype, item.uncertainty, ...item.escalations].join('\n\n'),
       links: [...result.checklist.filter(action => action.hazard_ids?.includes(item.id)).map(action => 'action-' + action.action_id),
         ...resources.filter(resource => resource.hazardIds.includes(item.id)).map(resource => 'resource-' + resource.id)],
@@ -106,14 +112,16 @@ export function EvidenceGraph({result}: {result: Result}) {
       <div className={'graph-network graph-zoom-' + zoom} ref={surface}>
         <canvas ref={drawing} aria-hidden="true" />
         {columns.map(column => <div className="graph-lane" key={column.label}><strong>{column.label}</strong>
-          {column.items.map(item => <button key={item.id} type="button" className="secondary"
-            aria-pressed={selected === item.id} data-evidence-node={item.id} onClick={() => select(item.id)}>{item.title}</button>)}
+          {column.items.map(item => <button key={item.id} type="button" className={'secondary graph-node ' + (item.priority ? 'level-' + item.priority.toLowerCase() : '')}
+            aria-pressed={selected === item.id} data-evidence-node={item.id} onClick={() => select(item.id)}>
+            <span>{item.title}</span>{item.badge && <small>{item.badge}</small>}</button>)}
         </div>)}
       </div>
     </div>
     {detail && <div className="evidence-details" aria-live="polite">
       <strong>{detail.title}</strong><p className="graph-detail">{detail.detail}</p>
       {detail.url && <a href={detail.url}>Open attributed source</a>}
+      {related.length > 0 && <strong>Connected evidence and decisions</strong>}
       {related.map(item => <div key={item.id}><button type="button" className="text-button" onClick={() => select(item.id)}>{item.title}</button>
         {item.id.startsWith('action-') && <p>{item.detail}</p>}</div>)}
     </div>}

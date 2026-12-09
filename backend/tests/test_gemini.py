@@ -65,7 +65,7 @@ def test_gemini_adapter_checks_response_shape_and_passes_media(monkeypatch, shap
     (429, None, "quota"),
     (503, None, "upstream"),
 ])
-def test_gemini_http_errors_surface_safe_reason(monkeypatch, code, flag, expected):
+def test_gemini_http_errors_surface_safe_reason(monkeypatch, caplog, code, flag, expected):
     async def generate(**request):
         raise errors.APIError(code, {"error": {
             "message": "private provider details", "details": [{"reason": flag}],
@@ -77,3 +77,5 @@ def test_gemini_http_errors_surface_safe_reason(monkeypatch, code, flag, expecte
         asyncio.run(Gemini("testing", "test-model").extract(Submission(text="Sample", consent=True), None, None))
     assert caught.value.reason == expected
     assert "private provider details" not in str(caught.value)
+    assert f"provider_http_status={code}" in caplog.text
+    assert "private provider details" not in caplog.text

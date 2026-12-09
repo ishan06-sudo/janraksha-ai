@@ -1,6 +1,8 @@
 import asyncio
 import json
+import logging
 from pathlib import Path
+from time import monotonic
 from typing import Protocol
 
 import httpx
@@ -10,6 +12,8 @@ from google.genai import errors, types
 from .models import Extraction, GeminiIssue, Submission
 
 SYSTEM = Path(__file__).with_name("extraction_prompt.txt").read_text(encoding="utf-8")
+LOG = logging.getLogger("uvicorn.error")
+RETRYABLE = [500, 502, 503, 504]
 
 
 class ExtractionUnavailable(Exception):
@@ -33,7 +37,7 @@ class Gemini:
             http_options=types.HttpOptions(
                 timeout=15000,
                 retry_options=types.HttpRetryOptions(
-                    attempts=2, initial_delay=0.6, max_delay=1.2, http_status_codes=[500, 502, 503, 504],
+                    attempts=3, initial_delay=0.6, max_delay=1.8, http_status_codes=RETRYABLE,
                 ),
             ),
         )
@@ -61,8 +65,15 @@ class Gemini:
         schema["properties"]["conflicting_claims"]["items"] = {
             "type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2,
         }
+        started = monotonic()
+
+        def unavailable(reason: GeminiIssue, http_status: int | None = None) -> ExtractionUnavailable:
+            LOG.warning("gemini_extract_failed reason=%s provider_http_status=%s elapsed_ms=%d",
+                        reason, http_status or "none", (monotonic() - started) * 1000)
+            return ExtractionUnavailable(reason)
+
         try:
-            async with asyncio.timeout(26):
+            async with asyncio.timeout(29):
                 response = await self.client.aio.models.generate_content(
                     model=self.model,
                     contents=[types.Content(role="user", parts=parts)],
@@ -72,10 +83,10 @@ class Gemini:
                     ),
                 )
             if not response.text or len(response.text) > 35000:
-                raise ExtractionUnavailable()
+                raise unavailable("invalid_response")
             payload = json.loads(response.text)
             if not isinstance(payload, dict):
-                raise ExtractionUnavailable()
+                raise unavailable("invalid_response")
             # The server chooses its schema version. A model-generated marker
             # must never decide whether an otherwise valid report is displayed.
             payload["schema_version"] = "1"
@@ -97,10 +108,10 @@ class Gemini:
                 reason = "request_rejected"
             else:
                 reason = "upstream"
-            raise ExtractionUnavailable(reason) from None
+            raise unavailable(reason, exc.code) from None
         except (httpx.TimeoutException, TimeoutError):
-            raise ExtractionUnavailable("timeout") from None
+            raise unavailable("timeout") from None
         except (httpx.TransportError, OSError):
-            raise ExtractionUnavailable("connection") from None
+            raise unavailable("connection") from None
         except ValueError:
-            raise ExtractionUnavailable("invalid_response") from None
+            raise unavailable("invalid_response") from None

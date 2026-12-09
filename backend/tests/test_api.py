@@ -168,9 +168,9 @@ def test_flood_attribution_when_server_key_is_missing(tmp_path):
         assert value["model"] is None
         assert value["people_affected"] is None
         assert "Area or nearby public landmark" not in value["missing"]
-        assert any("shopkeeper said" in item["excerpt"] for item in value["evidence"])
-        assert all(item["state"] == "USER_REPORTED" for item in value["evidence"])
-        assert all("drainage" not in item["excerpt"] for item in value["evidence"])
+        assert any(item["state"] == "UNVERIFIED" and "shopkeeper said" in item["excerpt"] for item in value["evidence"])
+        assert any(item["state"] == "UNVERIFIED" and "whether drainage" in item["excerpt"] for item in value["evidence"])
+        assert any(item["state"] == "USER_REPORTED" and "two-wheelers" in item["excerpt"] for item in value["evidence"])
         assert any("drainage" in item for item in value["missing"])
         assert any("Avoid walking or driving" in item["text"] for item in value["checklist"])
 
@@ -179,13 +179,14 @@ def test_feed_outage_misinformation_and_scenarios(client):
     value = client.post("/api/v1/misinformation/check", json={"text": "Dam collapsed", "consent": True},
                         headers=headers(client)).json()
     assert value["priority"] == "P3"
-    assert value["evidence"][0]["state"] == "SOURCE_UNAVAILABLE"
+    assert value["evidence"][0]["state"] == "UNVERIFIED"
+    assert value["feed_state"] == "disabled"
     assert client.get("/api/v1/official-alerts").json()["state"] == "disabled"
     assert len(client.get("/api/v1/demo/scenarios").json()) == 5
     demo = client.get("/api/v1/demo/scenarios/forward?outage=true").json()
     assert demo["feed_state"] == "unavailable"
     assert demo["analysis_status"] == "synthetic"
-    assert {item["state"] for item in demo["evidence"]} == {"SOURCE_UNAVAILABLE"}
+    assert {item["state"] for item in demo["evidence"]} == {"UNVERIFIED"}
     conflict = client.get("/api/v1/demo/scenarios/conflict").json()
     assert conflict["conflicts"] == [["Two people stranded", "five people stranded"]]
 

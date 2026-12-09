@@ -1,5 +1,15 @@
 # JANRAKSHA AI product enhancement
 
+## IN-3.1 reliability and safety fix
+
+- **Gemini.** The earlier request logs recorded the app response and duration. The provider exception was reduced to an upstream category, so those logs cannot recover the exact Google status or cause. Fresh live text and mixed text/photo requests succeeded with the existing configuration. The adapter now records safe failure metadata including HTTP status, elapsed time and reason. It retries HTTP 500, 502, 503 and 504 within an overall deadline. Credentials, raw reports and provider bodies stay out of the logs.
+- **SACHET.** The official RSS URL returned a rendered HTML index even with an XML Accept header. The CAP links inside it returned XML. The adapter now accepts the recognized index for link discovery, validates the origin and identifier, and parses the linked CAP documents for alerts. A live request through the app returned 10 active alert entries from its bounded sample. HTML index text never verifies a claim. This remains an area-warning service with incomplete coverage of individual incidents. [SACHET subscription page](https://sachet.ndma.gov.in/CapFeed) · [CAP integration guide](https://sachet.ndma.gov.in/docs/Integration_Guide_For_Agencies.pdf)
+- **Safety and fallback.** Wires in water, breathing symptoms, vulnerable occupants exposed to rising water, and obstructed routes now have separate assessments. Rising water alone is high severity. Evidence of exposed occupants with an obstructed escape route can raise it to critical. The same assessment applies to local and Gemini results. Evidence retains attribution and negation, including when a Gemini excerpt quotes only part of a sentence. The local summary preserves reported context and uncertainty. Language detection covers English, Hindi, Odia, Bengali and common Hinglish cues. Resource cards distinguish reported needs from available facilities.
+- **Result screen.** What you should do now places the applicable answer and 112 action first. Retry analysis appears with the provider message. The graph shows excerpts and status, with severity indicated by both text and colour. Follow-up answers can add evidence-linked actions and skip questions answered in the report.
+- **Regression checks.** 97 backend tests passed with 91% statement coverage. Ruff, mypy, TypeScript and the production build passed, along with three frontend unit tests and eight Chromium flows. The browser flows used local fallback and simulated data. Live Gemini and SACHET checks ran separately.
+
+The earlier checkpoint is described below for comparison. The latest live SACHET test supersedes the older format-failure result.
+
 ## Before and after
 
 | Before | After |

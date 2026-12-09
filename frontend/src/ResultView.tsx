@@ -95,14 +95,16 @@ export function ResultView({result, outage, onEdit, onDelete, onAnswer, onUpdate
         ? 'Synthetic extraction · no live provider call' : local
         ? 'Local text analysis · Gemini unavailable' : 'Gemini analysis unavailable · safety guidance remains active'}</p>
       {!synthetic && result.gemini_issue && <p>{geminiIssues[result.gemini_issue]}</p>}
-      {!synthetic && result.policy_version === 'IN-1.0' && <p>This saved report uses the earlier safety policy. Use Correct report or Retry analysis to reassess the original input.</p>}
+      {!synthetic && result.state === 'NEEDS_RETRY' && <button className="secondary retry-analysis"
+        onClick={() => onEdit(result)}>Retry analysis</button>}
+      {!synthetic && result.policy_version !== 'IN-3.1' && <p>This saved report uses an earlier safety policy. Reassess the original input to apply the current policy.</p>}
     </div></header>
     <section className={'priority-panel level-' + result.priority.toLowerCase()} aria-live="polite">
       <TriangleAlert size={22} />
       <div><h3>{severityLabels[result.priority] ?? 'Unknown'} severity</h3><p>{result.priority_reason}</p></div>
     </section>
-    <section className="result-section immediate-actions"><h3>Immediate safety actions</h3>
-      <a className="emergency-call" href="tel:112">Call 112</a>
+    <section className="result-section immediate-actions"><div className="safety-heading"><h3>What you should do now</h3>
+      <a className="emergency-call" href="tel:112">Call 112</a></div>
       {result.answer_now && <p className="direct-answer"><strong>Answer to your question</strong><br />{result.answer_now}</p>}
       {groups.map(([id, label]) => {
         const items = result.checklist.filter(item => (item.group ?? 'immediate') === id)
@@ -118,8 +120,18 @@ export function ResultView({result, outage, onEdit, onDelete, onAnswer, onUpdate
         <div><strong>{categories[hazard.category]}</strong><span>{severityLabels[hazard.priority]}</span></div>
         <p>{hazard.subtype} · {hazard.evidence_ids.length} supporting {hazard.evidence_ids.length === 1 ? 'excerpt' : 'excerpts'}</p>
         {hazard.exposure.length > 0 && <p>Reported exposure · {hazard.exposure.join(', ')}</p>}
+        {hazard.escalations.length > 0 && <p>{hazard.escalations[0]}</p>}
         <small>{hazard.uncertainty}</small>
       </article>)}</div>
+    </section>}
+    {responseOptions(result).length > 0 && <section className="result-section"><h3>Relevant emergency resources</h3>
+      <div className="resource-grid">{responseOptions(result).map(item => <div className="response-option" key={item.id}>
+        <strong>{item.name}</strong>
+        {item.hazards.length > 0 && <small>{item.hazards.map(category => categories[category]).join(' · ')}</small>}
+        {item.matchedNeeds.length > 0 && <small>{item.matchedNeeds.map(need => needNames[need] ?? need).join(' · ')}</small>}
+        <p>{item.detail}</p><a href={item.url}>Official information</a>
+      </div>)}</div>
+      <small>Local availability and safe routes are unverified.</small>
     </section>}
     {next && onAnswer && !synthetic && <section className="result-section"><h3>One detail that may help</h3>
       <p>{next.prompt} Answer only with what you already know.</p>
@@ -172,12 +184,6 @@ export function ResultView({result, outage, onEdit, onDelete, onAnswer, onUpdate
     </section>
     <details className="result-section"><summary>Resources and report details</summary>
       <p><a href="tel:112">India emergency services · 112</a></p>
-      {responseOptions(result).map(item => <div className="response-option" key={item.id}>
-        <strong>{item.name}</strong>
-        {item.hazards.length > 0 && <small>{item.hazards.map(category => categories[category]).join(' · ')}</small>}
-        <p>{item.detail}</p><a href={item.url}>Official information</a>
-      </div>)}
-      <p>Local facility availability and routes are unverified.</p>
       {result.missing.length > 0 && <><h3>Missing details</h3><ul>{result.missing.map(item => <li key={item}>{item}</li>)}</ul></>}
       {result.answers && result.answers.length > 0 && <><h3>Saved clarifications</h3><ul>{result.answers.map(item =>
         <li key={item.question}>{item.question.replaceAll('_', ' ')} · {item.answer}</li>)}</ul></>}
@@ -204,7 +210,7 @@ export function ResultView({result, outage, onEdit, onDelete, onAnswer, onUpdate
       <p>Preview the redacted packet before copying or sharing.</p>
       <div className="actions"><button className="secondary" onClick={() => void prepare()}><Share2 size={16} /> Preview packet</button>
         {result.mode === 'incident' && onUpdate && <button className="secondary" onClick={() => onUpdate(result)}>Add incident update</button>}
-        {!synthetic && <button className="secondary" onClick={() => onEdit(result)}>{result.state === 'NEEDS_RETRY' ? 'Retry analysis' : 'Correct report'}</button>}
+        {!synthetic && result.state !== 'NEEDS_RETRY' && <button className="secondary" onClick={() => onEdit(result)}>Correct report</button>}
         {!synthetic && <button className="quiet-danger" onClick={() => setConfirmDelete(!confirmDelete)}>Delete report</button>}</div>
       {confirmDelete && <div className="confirm"><p>Permanently remove this report and its stored versions?</p>
         <button className="quiet-danger" onClick={() => onDelete(result)}>Permanently delete report</button>

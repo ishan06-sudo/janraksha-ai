@@ -89,6 +89,7 @@ export function responseOptions(result: Result) {
       || item.needs.some(need => group.needs.includes(need)))
     return matches.length || result.needs.some(need => group.needs.includes(need))
       ? [{...group, hazardIds: matches.map(item => item.id), hazards: matches.map(item => item.category),
+          matchedNeeds: result.needs.filter(need => group.needs.includes(need)),
           url: group.id === 'relief' ? 'https://sachet.ndma.gov.in/' : 'https://www.mha.gov.in/emergency-response-support-system-erss'}]
       : []
   })

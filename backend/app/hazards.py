@@ -9,6 +9,26 @@ from .safety import ACCESS_CONDITION, CONTEXT, DENIED, ERS, NONLIVE, PRESENT, gu
 ORDER: dict[PriorityLevel, int] = {"P0": 0, "P1": 1, "P2": 2, "P3": 3, "UNKNOWN": 4}
 CLAUSE = re.compile(r"(?<=[.!?।])\s+|[;\n]+|\s+(?:but|however)\s+", re.I)
 EXPOSED = re.compile(r"\b(?:child(?:ren)?|elderly|older adult|pregnan\w*|wheelchair|disabled|people|family|passenger)\b", re.I)
+VULNERABLE = re.compile(r"\b(?:child(?:ren)?|infants?|elderly|older adults?|pregnan\w*|wheelchairs?|disabled)\b", re.I)
+OCCUPIED = re.compile(r"\b(?:inside|indoors|room|corridor|home|floor|stairwell|school|ward|basement)\b", re.I)
+EXPOSURE = re.compile(r"\b(?:cross\w*|wading|traffic|pedestrians?|two[- ]wheelers?|vehicles?|occupied|inside|trapped|"
+                      r"residents?|occupants?|children|elderly|wheelchairs?)\b", re.I)
+HEARSAY = re.compile(r"\b(?:says?|said|claims?|claimed|heard|reportedly|according to|forwarded|rumou?rs?)\b"
+                     r"|\b(?:locals?|residents?|neighbou?rs?|witness(?:es)?|posts?|messages?)\s+"
+                     r"(?:have\s+)?(?:reported|told|allege\w*)\b", re.I)
+UNCERTAIN = re.compile(r"\b(?:don['’]t know|do not know|not sure|unclear) (?:whether|if)\b"
+                       r"|\b(?:unconfirmed|possibly|probably|might|may be|could be|allegedly)\b", re.I)
+RELIEF = re.compile(r"\b(?:needs?|looking for|shortage of|lack of|ran out of|without|no)\s+"
+                    r"(?:safe |drinking |clean |temporary )?(?:water|food|shelter|blankets)\b", re.I)
+NEED_CUES: dict[Need, re.Pattern[str]] = {
+    "medical": re.compile(r"\b(?:ambulance|medical (?:help|care|assistance)|first aid)\b", re.I),
+    "rescue": re.compile(r"\b(?:rescue|evacuation)\s+(?:help|support|assistance|team)\b|\bneed(?:s)? (?:a )?rescue\b", re.I),
+    "water": re.compile(r"\b(?:drinking|clean|safe|bottled) water\b|\b(?:needs?|without|no) water\b", re.I),
+    "food": re.compile(r"\b(?:food|meals)\b", re.I),
+    "shelter": re.compile(r"\b(?:shelter|blankets|accommodation)\b", re.I),
+    "transport": re.compile(r"\b(?:transport|a ride)\b", re.I),
+}
+REQUEST_NEED = re.compile(r"\b(?:needs?|without|no|ran out|shortage|lack|looking for|request(?:s|ed)?|please send)\b", re.I)
 NEGATED = re.compile(
     r"\b(?:no (?:one (?:is )?|signs of )?|not |without )"
     r"(?:trapped|stranded|breathing difficulty|difficulty breathing|shortness of breath|breathlessness|"
@@ -16,14 +36,16 @@ NEGATED = re.compile(
 )
 MEDICAL_URGENT = re.compile(
     r"\b(?:cannot breathe|can't breathe|not breathing|difficulty breathing|breathing difficulty|shortness of breath|"
-    r"struggl\w* to breathe|breathlessness|unresponsive|unconscious|heavy bleeding|choking|gasping)\b"
+    r"struggl\w* to breathe|trouble breathing|breathlessness|unresponsive|unconscious|heavy bleeding|choking|gasping|"
+    r"severe chest pain|won't wake up)\b"
     r"|सांस नहीं|साँस नहीं|saans nahi|ଶ୍ୱାସ ନେଇପାରୁ", re.I,
 )
 RISING = re.compile(r"\b(?:rising|increasing|sw[eé]pt|trapped|stranded|fast-moving)\b|पानी बढ़|paani badh", re.I)
-WATER_TREND = re.compile(r"\bwater(?: level)? (?:has been |is |keeps )?(?:rising|increasing)\b|पानी बढ़|paani badh", re.I)
+WATER_TREND = re.compile(r"\b(?:rising water|water(?: level)? (?:has been |is |keeps )?(?:rising|increasing))\b"
+                         r"|पानी बढ़|paani badh|ପାଣି ବଢ଼ୁଛି", re.I)
 ASK = re.compile(r"\?|^\s*(?:should (?:i|we)|can (?:i|we)|what should|how (?:can|do)|is it safe|kya)\b", re.I)
 REQUEST_START = re.compile(r"^\s*(?:what if|if there (?:is|were)|if someone|could there be|is there|"
-                           r"should (?:i|we)|can (?:i|we)|what should|how (?:can|do)|is it safe)\b", re.I)
+                           r"(?:should|can|do) (?:i|we)|what should|how (?:can|do)|is it safe)\b", re.I)
 BLOCKED_EXIT = re.compile(
     r"\b(?:exit|escape route|stairs?|stairwell)\b.{0,26}\b(?:blocked|flooded|filled with smoke|impassable)\b"
     r"|\b(?:blocked|flooded|impassable)\s+(?:exit|escape route|stairs?|stairwell)\b", re.I,
@@ -41,15 +63,18 @@ PATTERNS: dict[Category, tuple[str, re.Pattern[str], re.Pattern[str], list[Need]
 }
 PATTERNS.update({
     "medical": ("Reported symptoms or injury", re.compile(
-        r"\b(?:breath\w*|gasp\w*|bleed\w*|unconscious|unresponsive|injur\w*|chok\w*|seizure)\b|सांस नहीं|साँस नहीं|saans nahi|ଶ୍ୱାସ ନେଇପାରୁ",
+        r"\b(?:breath\w*|gasp\w*|bleed\w*|unconscious|unresponsive|injur\w*|chok\w*|seizure|"
+        r"wheez\w*|chest pain|fainted|dizz\w*|won't wake up)\b|सांस नहीं|साँस नहीं|saans nahi|ଶ୍ୱାସ ନେଇପାରୁ",
         re.I,
     ), MEDICAL_URGENT, ["medical"]),
     "electrical": ("Possible energized equipment", re.compile(
-        r"\b(?:live wires?|downed (?:power )?lines?|electrocut\w*|electrical shock|electric shock|"
+        r"\b(?:live wires?|(?:downed|fallen|exposed) (?:power (?:lines?|cables?)|(?:electrical )?wires?)|"
+        r"electrocut\w*|electrical shock|electric shock|(?:buzzing|arcing) (?:breaker|panel|meter)|"
+        r"(?:power (?:lines?|cables?)|(?:electrical )?wires?)\s+(?:has |have )?(?:fell|fallen|down)|"
         r"spark\w* (?:from |at )?(?:power |electrical )?(?:wires?|outlets?|sockets?|cables?)|"
-        r"(?:wires?|outlets?|sockets?|cables?)\s+(?:are |is )?spark\w*)\b|बिजली का तार", re.I,
-    ), re.compile(r"\b(?:spark\w*|water|shock\w*|electrocut\w*|touching|live)\b", re.I), ["rescue"]),
-    "flood": ("Reported floodwater", re.compile(r"\b(?:flood\w*|waterlogg\w*)\b|" + WATER_TREND.pattern + r"|बाढ़|ବନ୍ୟା", re.I),
+        r"(?:wires?|outlets?|sockets?|cables?|electrical panels?)\s+(?:are |is )?spark\w*)\b|बिजली का तार", re.I,
+    ), re.compile(r"\b(?:shock\w*|electrocut\w*)\b", re.I), ["rescue"]),
+    "flood": ("Reported floodwater", re.compile(r"\b(?:flood\w*|waterlogg\w*|water (?:is )?(?:pouring|flowing|coming) (?:into|in through))\b|" + WATER_TREND.pattern + r"|बाढ़|ବନ୍ୟା|বন্যা", re.I),
               re.compile(r"\b(?:drown\w*|trapped|swept away|can't get out|cannot get out)\b", re.I), ["rescue"]),
     "road": ("Reported collision or road obstruction", re.compile(
         r"\b(?:crash\w*|accident|collision|overturned|hit by|fallen (?:tree|branch)|road (?:is )?blocked)\b", re.I,
@@ -58,10 +83,12 @@ PATTERNS.update({
                        re.compile(r"\b(?:struck|trapped|roof ripped|cannot escape)\b", re.I), []),
     "stranded": ("Person stranded", re.compile(r"\b(?:trapped|stranded)\b|फंसे|phans gaye|ଆଟକି", re.I),
                  re.compile(r"\b(?:trapped|stranded)\b|फंसे|phans gaye|ଆଟକି", re.I), ["rescue"]),
-    "relief": ("Reported shortage", re.compile(
-        r"\b(?:no (?:drinking )?water|ran out of (?:water|food)|without (?:drinking )?water|"
-        r"(?:needs?|shortage of|lack of) (?:drinking |clean )?(?:water|food|shelter))\b", re.I,
-    ), re.compile(r"(?!)"), []),
+    "relief": ("Reported shortage", RELIEF, re.compile(r"(?!)"), []),
+    "infrastructure": ("Reported structural damage", re.compile(
+        r"\b(?:roof|ceiling|wall|building|bridge|balcony|floor|beam|column)\b.{0,30}\b(?:collaps\w*|cav\w* in|"
+        r"crumbl\w*|buckl\w*|crack\w*|sag\w*)\b|\b(?:collapsed|buckled|cracked|sagging)\s+"
+        r"(?:roof|ceiling|wall|building|bridge|balcony|floor|beam|column)\b", re.I),
+        re.compile(r"\b(?:trapped|occupied|people inside|debris falling|caving in|collapsing)\b", re.I), ["rescue"]),
 })
 
 
@@ -73,6 +100,22 @@ def current_clauses(text: str) -> list[str]:
     return [part for part in incident_clauses(text) if not REQUEST_START.search(part) and not only_nonlive(part)]
 
 
+def evidence_role(text: str) -> str:
+    if HEARSAY.search(text):
+        return "third_party"
+    if UNCERTAIN.search(text):
+        return "uncertain"
+    if REQUEST_START.search(text):
+        return "question"
+    return "observation"
+
+
+def assistance(text: str) -> list[Need]:
+    if not REQUEST_NEED.search(text) or re.search(r"\b(?:no one needs|don't need|does not need|no need for)\b", text, re.I):
+        return []
+    return [need for need, cue in NEED_CUES.items() if cue.search(text)]
+
+
 def matches_category(text: str, category: Category) -> bool:
     return category in PATTERNS and bool(PATTERNS[category][1].search(NEGATED.sub(" ", DENIED.sub(" ", text))))
 
@@ -82,7 +125,8 @@ def support_excerpt(text: str) -> bool:
 
 
 def detect(evidence: list[Evidence], primary: Category, active: bool) -> list[Hazard]:
-    grounded = [item for item in evidence if item.state == "USER_REPORTED" and item.excerpt and item.evidence_id]
+    grounded = [item for item in evidence if item.state == "USER_REPORTED" and item.excerpt and item.evidence_id
+                and item.kind not in ("opinion", "instruction", "area_warning") and evidence_role(item.excerpt) == "observation"]
     hazards = []
     for category, (subtype, _, escalation, requirements) in PATTERNS.items():
         hits = [item for item in grounded if any(
@@ -93,27 +137,55 @@ def detect(evidence: list[Evidence], primary: Category, active: bool) -> list[Ha
         combined = " ".join(NEGATED.sub(" ", DENIED.sub(" ", clause))
                             for item in hits for clause in current_clauses(item.excerpt))
         urgent = bool(escalation.search(combined))
+        rationale = "The supporting report describes an immediate danger signal."
+        if category == "electrical" and not urgent:
+            wet_contact = re.search(
+                r"\b(?:water|wet|flood\w*|spark\w*|arcing)\b.{0,60}\b(?:wire|socket|outlet|cable|panel|pedestrian)\w*\b"
+                r"|\b(?:wire|socket|outlet|cable|panel)\w*\b.{0,60}\b(?:water|wet|flood\w*|spark\w*|arcing)\b",
+                combined, re.I,
+            )
+            urgent = bool(wet_contact)
+            rationale = "The report places electrical equipment near water or describes active arcing."
+        exposure = combined
+        if category == "flood" and not urgent:
+            rising = bool(WATER_TREND.search(combined))
+            exposed = [item for item in grounded if EXPOSURE.search(item.excerpt) and (
+                item in hits or re.search(r"\b(?:water|flood\w*|road|stairwell)\b", item.excerpt, re.I)
+            )]
+            covered_exit = any(BLOCKED_EXIT.search(item.excerpt) for item in exposed)
+            if rising and any(VULNERABLE.search(item.excerpt) for item in exposed) and covered_exit:
+                hits.extend(item for item in exposed if item not in hits)
+                urgent = True
+                exposure += " " + " ".join(item.excerpt for item in exposed)
+                rationale = "Rising water and an obstructed escape route are reported where vulnerable people are exposed."
+            elif exposed and (rising or any(re.search(r"\b(?:struggl\w*|wading|cross\w*)\b", item.excerpt, re.I) for item in exposed)):
+                hits.extend(item for item in exposed if item not in hits)
+                combined += " rising"
+                exposure += " " + " ".join(item.excerpt for item in exposed)
+                rationale = "People or vehicles are reported in or beside floodwater."
+            elif rising:
+                combined += " rising"
+                rationale = "Water is reported to be rising. Exposure and safe access are still unclear."
+        if category == "fire" and not urgent and OCCUPIED.search(combined) and VULNERABLE.search(combined):
+            urgent = True
+            rationale = "Smoke or fire is reported in an enclosed area with vulnerable occupants."
         level: PriorityLevel = (
             "P3" if not active or category == "relief" else "P0" if urgent
             else "P1" if category in ("medical", "electrical", "gas", "fire", "chemical") or RISING.search(combined)
             else "P2"
         )
         needs = list(requirements) if level in ("P0", "P1") else []
-        if category == "relief":
-            relief_needs: tuple[Need, ...] = ("water", "food", "shelter")
-            for need in relief_needs:
-                if re.search(r"\b" + need + r"\b", combined, re.I):
-                    needs.append(need)
+        needs.extend(need for item in hits for need in assistance(item.excerpt))
         if category == "fire":
             hits.extend(item for item in grounded if item not in hits and item.kind == "resource"
                         and ACCESS_CONDITION.search(item.excerpt))
         hazards.append(Hazard(
             id=f"hazard-{category}", category=category, subtype=subtype, priority=level, status="inferred",
             evidence_ids=[item.evidence_id for item in hits if item.evidence_id],
-            exposure=list(dict.fromkeys(match[0] for match in EXPOSED.finditer(combined)))[:6],
-            escalations=["Urgent exposure or escalation language in the supporting evidence"] if urgent and active else [],
+            exposure=list(dict.fromkeys(match[0] for match in EXPOSED.finditer(exposure)))[:6],
+            escalations=[rationale] if active and level in ("P0", "P1") else [],
             uncertainty="Independently unconfirmed. The assessment refers to the supplied evidence only.",
-            needs=needs,
+            needs=unique_needs(needs),
         ))
     return sorted(hazards, key=lambda item: (ORDER[item.priority], item.category != primary))
 
@@ -121,11 +193,12 @@ def detect(evidence: list[Evidence], primary: Category, active: bool) -> list[Ha
 def detect_intent(text: str, proposed: Intent | None) -> Intent | None:
     ask = " ".join(part for part in incident_clauses(text) if ASK.search(part))
     if not ask:
-        return proposed
+        return None
     patterns: tuple[tuple[Intent, str], ...] = (
-        ("electricity", r"\b(?:touch|switch|power|electric\w*|wire)\b"),
-        ("water_crossing", r"\b(?:cross|drive|walk)\b.*\b(?:water|flood\w*)\b"),
-        ("escape", r"\b(?:leave|evacuate|escape|stay|lift|stairs|exit|get out)\b"),
+        ("electricity", r"\b(?:turn off|switch off|touch|unplug|breaker|shut off|cut the power)\b"),
+        ("water_crossing", r"\b(?:cross|drive|walk)\b.*\b(?:water|flood\w*)\b|"
+                           r"\b(?:water|flood\w*)\b.*\b(?:cross|drive|walk)\b"),
+        ("escape", r"\b(?:leave|evacuate|escape|stay|lift|stairs|exit|get out|go outside)\b"),
         ("medical", r"\b(?:breathe|ambulance|symptom|bleeding|hospital|injury)\b"),
         ("resources", r"\b(?:shelter|supplies|food|drinking water)\b"),
     )
@@ -150,7 +223,9 @@ def plan(
     ids = [item.id for item in ranked]
     evidence = list(dict.fromkeys(e for item in ranked for e in item.evidence_ids))
     actions = [base[0].model_copy(update={"action_id": "contact-112", "hazard_ids": ids, "evidence_ids": evidence})]
-    categories = list(dict.fromkeys([*(item.category for item in ranked), primary]))
+    categories = list(dict.fromkeys(item.category for item in ranked))
+    if not categories and not hazards and severity == "P0" and primary != "unknown":
+        categories.append(primary)
     # These are constraints, never claims that any route is actually safe.
     blocked_route = obstructed or bool({"electrical", "flood", "chemical", "earthquake", "infrastructure", "gas"} & set(categories))
     seen = {actions[0].text}
@@ -162,11 +237,15 @@ def plan(
             if category == "medical":
                 group = "communicate"
             conditions = None
+            if category == "road" and not any(need == "medical" for hazard in ranked for need in hazard.needs):
+                text = "Keep clear of traffic and the obstruction. Describe the blocked area to responders from a safe place."
+                group = "avoid"
+                item = item.model_copy(update={"source": "Ministry of Home Affairs · ERSS", "url": ERS})
             if category == "fire" and blocked_route:
                 # The ordinary stairway advice cannot determine whether a stairway
                 # crosses a concurrently reported hazard, or whether to move at all.
                 text = (
-                    "Avoid the lift, smoke, floodwater, live wires and damaged areas. Tell the emergency call handler "
+                    "Avoid the lift and keep away from the reported hazards. Tell the emergency call handler "
                     "which routes are affected and follow their instructions about moving or staying where you are."
                 )
                 group = "avoid"
@@ -176,7 +255,7 @@ def plan(
                 group = "avoid"
                 conditions = "Safe passage has not been established."
             if category == "road" and {"electrical", "flood", "chemical"} & set(categories):
-                text = "Keep clear of traffic and the reported hazards. Tell the call handler where the injured person is and follow their instructions from a safe place."
+                text = "Keep clear of traffic and the reported hazards. Describe the obstruction or anyone who needs help from a safe place."
                 group = "avoid"
                 conditions = "Reaching the injured person may expose you to another hazard."
             if category == "earthquake" and {"fire", "gas", "chemical", "infrastructure"} & set(categories):
@@ -219,6 +298,8 @@ def plan(
         answer = "Keep clear of equipment or water that may be energized. Tell the emergency call handler about the electrical hazard."
     elif intent == "resources":
         answer = "Report the urgent danger and location first. Then tell responders which supplies or help are needed. Local availability is unverified."
+    elif intent == "other":
+        answer = actions[0].text if severity == "P0" else next((item.text for item in actions[1:] if item.group == "avoid"), None)
     return actions, answer
 
 
@@ -228,6 +309,9 @@ def reported_count(text: str, extracted: int | None) -> tuple[int | None, str | 
     if extracted is not None:
         if anchored := re.search(rf"(?<!\d){extracted}\s+(?:people|persons|residents|occupants|children|adults|passengers)\b", text, re.I):
             return extracted, anchored[0]
+    exact = list(re.finditer(r"\b(\d{1,5})\s+(?:people|persons|residents|occupants|children|adults|passengers)\b", text, re.I))
+    if exact and len({match[1] for match in exact}) == 1:
+        return int(exact[0][1]), exact[0][0]
     return None, None
 
 

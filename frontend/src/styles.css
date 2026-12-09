@@ -120,6 +120,10 @@
   .warning{color:#68470c;background:#fff4d9;border:1px solid #eadab2}
   .return-link{margin-bottom:15px}
   .result-region{margin-top:20px;outline:none}
+  .workspace-incident .return-link{margin-bottom:0}
+  .workspace-incident .result-region{margin-top:10px}
+  .safety-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .retry-analysis{margin-top:7px}
   .result-card{padding:24px;overflow-wrap:anywhere}
   .result-header{margin-bottom:20px}
   .priority-panel{display:flex;gap:12px;align-items:flex-start;border:1px solid #ece0b9;background:#fdf6e6;color:#59440d;border-radius:10px;padding:15px}
@@ -142,12 +146,19 @@
   .graph-lane{min-width:0;display:flex;flex-direction:column;gap:8px;font-size:.8rem;overflow-wrap:anywhere}
   .graph-lane button{padding:5px;min-width:0;justify-content:center;font-size:inherit;overflow-wrap:anywhere}
   .graph-lane button[aria-pressed=true]{outline:2px solid #267260;outline-offset:-2px}
+  .graph-lane .graph-node{display:grid;gap:2px;text-align:start;justify-content:stretch}
+  .graph-node small{color:#4e6457;font-size:.71rem}
+  .graph-node.level-p0{background:#fff0eb;color:#812e29;border-color:#dd9a90}
+  .graph-node.level-p1{background:#fff6e2;color:#68490d;border-color:#d5b067}
   .graph-detail,.handover-text{white-space:pre-wrap;overflow-wrap:anywhere}
-  .hazard-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px}
+  .hazard-grid,.resource-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px}
   .hazard-card{background:#f1f5ef;border:1px solid var(--line);border-radius:8px;padding:10px}
   .hazard-card>div{display:flex;justify-content:space-between;gap:8px}
+  .hazard-card>div span{border-radius:5px;padding:2px 7px;font-size:.81rem;font-weight:750;background:#e0eae2}
   .hazard-card.level-p0{background:#fff0eb;color:#812e29}
   .hazard-card.level-p1{background:#fff6e2;color:#68490d}
+  .hazard-card.level-p0>div span{background:#f7d9d2}
+  .hazard-card.level-p1>div span{background:#f4e2ad}
   .hazard-card small,.action-condition{display:block}
   .action-group h4{margin:10px 0 4px}
   .direct-answer{background:#eef5ed;border-radius:8px;padding:10px}

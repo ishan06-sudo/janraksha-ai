@@ -1,8 +1,10 @@
 import asyncio
+import logging
 import re
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 from time import monotonic
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from xml.etree.ElementTree import Element, ParseError
 
 import httpx
@@ -21,34 +23,66 @@ CATEGORY: dict[str, WarningCategory] = {
     "severe weather": "severe_weather", "thunderstorm": "severe_weather",
     "forest fire": "fire", "fire": "fire", "wildfire": "fire",
 }
+LOG = logging.getLogger("uvicorn.error")
+
+
+def warning_category(event: str) -> WarningCategory | None:
+    name = " ".join(event.casefold().split())
+    if name in CATEGORY:
+        return CATEGORY[name]
+    if re.search(r"\b(?:thunderstorms?|lightning|cyclon\w*|heavy rain(?:fall)?|squall\w*)\b", name):
+        return "severe_weather"
+    if re.search(r"\b(?:flood(?:ing)?|riverine floods?)\b", name):
+        return "flood"
+    return None
 
 
 def parse_xml(raw: bytes) -> Element:
     return ElementTree.fromstring(raw, forbid_dtd=True, forbid_entities=True, forbid_external=True)
 
 
+def document_id(href: str) -> str | None:
+    url = urlsplit(href)
+    official = (url.scheme in ("http", "https") and url.netloc == "sachet.ndma.gov.in") or (
+        not url.netloc and not url.scheme
+    )
+    if not official or url.path != CAP_PATH:
+        return None
+    values = parse_qs(url.query, max_num_fields=10, keep_blank_values=True).get("identifier", [])
+    return values[0] if len(values) == 1 and re.fullmatch(r"[0-9]{5,32}", values[0]) else None
+
+
+class RenderedIndex(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.anchors: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a" and (href := dict(attrs).get("href")):
+            self.anchors.append(href)
+
+
 def rss_ids(raw: bytes) -> list[str]:
+    if raw.lstrip().lower().startswith((b"<html", b"<!doctype html")):
+        rendered = raw.decode("utf-8-sig")
+        index = RenderedIndex()
+        index.feed(rendered)
+        ids = list(dict.fromkeys(identifier for href in index.anchors if (identifier := document_id(href))))
+        if RSS not in index.anchors or "CAP Integrated Alert System Warning Updates" not in rendered or not ids:
+            raise ValueError("Unrecognized SACHET index page")
+        # The presentation page discovers IDs only. Every alert still comes from
+        # a validated CAP XML document fetched from the fixed official endpoint.
+        return ids
     root = parse_xml(raw)
     if root.tag != "rss" or root.find("channel") is None:
         raise ValueError("Unexpected RSS format")
     items = root.findall("channel/item")
-    ids: dict[str, bool] = {}
-    for item in items:
-        url = urlsplit(item.findtext("link", ""))
-        match = re.fullmatch(r"identifier=([0-9]{5,32})", url.query)
-        official = (url.scheme in ("http", "https") and url.netloc == "sachet.ndma.gov.in") or (
-            not url.netloc and not url.scheme
-        )
-        # Extract IDs from known link forms; actual requests always use fixed HTTPS.
-        if official and url.path == CAP_PATH and match:
-            metadata = " ".join((item.findtext("title", ""), item.findtext("description", "")))
-            area = re.search(r"\b(?:Odisha|Orissa|Bhubaneswar|Khordha|Khurda)\b|ଓଡ଼ିଶା|ଖୋର୍ଦ୍ଧା", metadata, re.I)
-            ids[match[1]] = ids.get(match[1], False) or bool(area)
+    ids = list(dict.fromkeys(identifier for item in items if (identifier := document_id(
+        item.findtext("link", "").strip() or item.findtext("guid", "").strip(),
+    ))))
     if items and not ids:
         raise ValueError("RSS entries contain no recognized SACHET documents")
-    # Prefer a few Odisha entries locally while still checking the latest national notices.
-    regional = [key for key, matches in ids.items() if matches][:5]
-    return list(dict.fromkeys([*regional, *ids]))
+    return ids
 
 
 def parse_cap(raw: bytes, identifier: str, now: datetime) -> list[FeedAlert]:
@@ -81,7 +115,7 @@ def parse_cap(raw: bytes, identifier: str, now: datetime) -> list[FeedAlert]:
             if name:
                 alerts.append(FeedAlert(
                     external_id=identifier, authority=authority[:160], headline=headline[:300],
-                    category=CATEGORY.get(info.findtext(CAP + "event", "").strip().casefold()),
+                    category=warning_category(info.findtext(CAP + "event", "")),
                     area=name[:160], severity=severity[:30], effective=start, expires=end,
                     url=f"{SOURCE}{CAP_PATH}?identifier={identifier}", retrieved_at=now,
                 ))
@@ -106,9 +140,11 @@ class Sachet:
             "alerts": [item for item in self.snapshot.alerts if item.effective <= now < item.expires],
         })
 
-    async def get_xml(self, url: str) -> bytes:
+    async def get_document(self, url: str) -> bytes:
         existing = self.etags.get(url)
-        headers = {"If-None-Match": existing[0]} if existing else {}
+        headers = {"Accept": "application/rss+xml, application/xml, text/xml;q=0.9"}
+        if existing:
+            headers["If-None-Match"] = existing[0]
         async with self.client.stream("GET", url, headers=headers) as response:
             if response.status_code == 304 and existing:
                 return existing[1]
@@ -119,6 +155,12 @@ class Sachet:
                 if len(data) > 512_000:
                     raise ValueError("Feed too large")
             raw = bytes(data)
+            # Parse before caching so an HTML interstitial or malformed response
+            # cannot become the cached body for a subsequent 304.
+            if url == RSS:
+                rss_ids(raw)
+            elif parse_xml(raw).tag != CAP + "alert":
+                raise ValueError("Unexpected alert document type")
             if etag := response.headers.get("etag"):
                 if len(self.etags) >= 32 and url not in self.etags:
                     self.etags.pop(next(iter(self.etags)))
@@ -134,9 +176,9 @@ class Sachet:
             now = datetime.now(UTC)
             try:
                 async with asyncio.timeout(11):
-                    ids = rss_ids(await self.get_xml(RSS))[:12]
+                    ids = rss_ids(await self.get_document(RSS))[:12]
                     docs = await asyncio.gather(*(
-                        self.get_xml(f"{SOURCE}{CAP_PATH}?identifier={item}") for item in ids
+                        self.get_document(f"{SOURCE}{CAP_PATH}?identifier={item}") for item in ids
                     ), return_exceptions=True)
                 records: dict[tuple[str, str, str, str], FeedAlert] = {}
                 revised: set[tuple[str, str]] = set()
@@ -179,5 +221,7 @@ class Sachet:
                     else "upstream" if isinstance(exc, httpx.HTTPStatusError) else "format",
                     alerts=[item for item in self.snapshot.alerts if item.expires > now] if recent else [],
                 )
+                LOG.warning("sachet_feed_failed reason=%s provider_http_status=%s", self.snapshot.issue,
+                            exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else "none")
                 self.next_check = monotonic() + 60
             return self.current_view()

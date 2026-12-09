@@ -42,15 +42,16 @@ def rss_xml(*ids: str) -> bytes:
 
 @pytest.mark.parametrize("text,level", [
     ("Two people trapped and water is rising.", "P0"),
-    ("Paani badh raha hai", "P0"),
+    ("Paani badh raha hai", "P1"),
     ("तीन लोग फंसे हुए हैं", "P0"),
-    ("ପାଣି ବଢ଼ୁଛି", "P0"),
+    ("ପାଣି ବଢ଼ୁଛି", "P1"),
     ("তিনজন আটকে পড়ে আছে", "P0"),
     ("Someone is unconscious.", "P0"),
-    ("The power line is a live wire.", "P0"),
+    ("The power line is a live wire.", "P1"),
+    ("The live wire shocked a pedestrian.", "P0"),
     ("A house is on fire.", "P0"),
     ("No one is trapped. The street is flooded.", "UNKNOWN"),
-    ("No one is trapped, but the water is rising.", "P0"),
+    ("No one is trapped, but the water is rising.", "P1"),
     ("Cyclonic winds are reported.", "UNKNOWN"),
     ("There might be smoke in the distance.", "UNKNOWN"),
     ("The road is blocked.", "UNKNOWN"),
@@ -87,10 +88,8 @@ def test_exact_area_and_time_warn_only(change, state, expected):
     result = analyze("test", 1, NOW, "forward", report, extraction, "mock", Feed(
         state=state, checked_at=NOW, alerts=[CAP_ALERT],
     ))
-    assert [item.state for item in result.evidence[:2]] == [
-        ("STALE" if state == "stale" else "SOURCE_UNAVAILABLE" if state in ("unavailable", "disabled")
-         else "UNVERIFIED")
-    ] * 2
+    assert [item.state for item in result.evidence[:2]] == ["UNVERIFIED"] * 2
+    assert result.feed_state == state
     assert any(item.state == "OFFICIALLY_CORROBORATED" for item in result.evidence) == expected
     assert bool(result.warnings) == expected
 
@@ -120,7 +119,7 @@ def test_current_area_warning_is_separate_from_a_person_report():
     result = analyze("test", 1, NOW, "incident", report, extracted(text), "fixture", Feed(
         state="available", checked_at=NOW, alerts=[CAP_ALERT],
     ))
-    assert result.evidence[0].state == "USER_REPORTED"
+    assert result.evidence[0].state == "UNVERIFIED"
     assert result.evidence[1].state == "OFFICIALLY_CORROBORATED"
     assert result.warnings == [CAP_ALERT]
 
@@ -221,3 +220,31 @@ def test_feed_keeps_valid_cap_and_marks_partial_when_another_document_fails(tmp_
         assert payload["issue"] == "partial"
         assert payload["checked_at"]
         assert [item["external_id"] for item in payload["alerts"]] == [CAP_ID]
+
+
+def test_rendered_ndma_index_keeps_cap_documents_as_the_source(tmp_path):
+    rendered = f"""<html><body><a href="{RSS}">Official index</a>
+    <div>CAP Integrated Alert System Warning Updates</div>
+    <a href="https://example.invalid{CAP_PATH}?identifier=123452">Ignore this link</a>
+    <a href="{SOURCE}{CAP_PATH}?identifier={CAP_ID}">Different text from the XML</a>
+    </body></html>""".encode()
+
+    def fetch(request):
+        assert request.url.host == "sachet.ndma.gov.in"
+        if str(request.url) == RSS:
+            assert "application/rss+xml" in request.headers["accept"]
+            return httpx.Response(200, content=rendered, headers={"content-type": "text/html"})
+        assert request.url.params["identifier"] == CAP_ID
+        return httpx.Response(200, content=cap_xml().replace(b"<event>Flood</event>",
+                                                              b"<event>Thunderstorm with Lightning</event>"))
+
+    with TestClient(create_app(Settings(local_db=tmp_path / "rendered.db"), alert_transport=httpx.MockTransport(fetch))) as client:
+        payload = client.get("/api/v1/official-alerts").json()
+        assert payload["state"] == "available"
+        assert payload["alerts"][0]["category"] == "severe_weather"
+        assert payload["alerts"][0]["headline"] != "Different text from the XML"
+
+
+def test_generic_html_page_is_rejected():
+    with pytest.raises(ValueError, match="Unrecognized SACHET"):
+        rss_ids(b"<html><body>Service unavailable</body></html>")

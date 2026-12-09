@@ -4,14 +4,17 @@ from datetime import UTC, date, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from .fallback import local_extract, worsening_road_flood
+from .fallback import WARNING, claim_kind, language_for, local_extract, worsening_road_flood
 from .hazards import (
     BLOCKED_EXIT,
     MEDICAL_URGENT,
     ORDER,
+    WATER_TREND,
+    assistance,
     current_clauses,
     detect,
     detect_intent,
+    evidence_role,
     incident_clauses,
     is_active,
     plan,
@@ -23,31 +26,33 @@ from .models import (
     ActionPacket,
     Answer,
     Category,
+    ClaimKind,
     Evidence,
     Extraction,
     Feed,
     FeedAlert,
     FollowUp,
     GeminiIssue,
+    Guidance,
     Hazard,
     IncidentEvent,
     Intent,
     Result,
     Submission,
 )
-from .safety import ACCESS_CONDITION, REASSURANCE, assess_context
+from .safety import REASSURANCE, assess_context
 
 ERS = "https://www.mha.gov.in/emergency-response-support-system-erss"
 FLOODS = "https://dgfscdhg.gov.in/urban-floods"
 NDMA = "https://sachet.ndma.gov.in/"
-POLICY = "IN-3.0"
+POLICY = "IN-3.1"
 IST = ZoneInfo("Asia/Kolkata")
 type Priority = Literal["P0", "P1", "P2", "P3", "UNKNOWN"]
 type Mode = Literal["incident", "forward", "simulation"]
 DANGER = re.compile(
     r"\b(trapped|stranded|drowning|cannot breathe|can't breathe|unconscious|seriously injured|"
-    r"active fire|on fire|live wire|rising water|water (?:is )?rising|paani badh|phans gaye|fuse is sparking)\b"
-    r"|फंसे हुए|पानी बढ़|ପାଣି ବଢ଼ୁଛି|আটকে পড়ে", re.I,
+    r"active fire|on fire|phans gaye)\b"
+    r"|फंसे हुए|আটকে পড়ে", re.I,
 )
 NEGATED_DANGER = re.compile(
     r"\b(?:(?:no one|nobody) (?:is |was )?|not )(?:trapped|stranded|drowning|unconscious|seriously injured)\b",
@@ -79,17 +84,20 @@ def priority(report: Submission, extraction: Extraction | None, mode: Mode) -> t
     if not is_active(report.text, mode):
         return "P3", "The report is presented as historical or hypothetical. No active incident is established."
     transcript = extraction.transcript if extraction and report.audio else ""
-    context = " ".join(current_clauses("\n".join((report.text, transcript or ""))))
+    context = "\n".join(part for part in current_clauses("\n".join((report.text, transcript or "")))
+                        if evidence_role(part) == "observation" and not REASSURANCE.search(part))
     if DANGER.search(NEGATED_DANGER.sub(" ", context)):
         return "P0", "The report may describe immediate danger. The signal is unverified and warrants prompt attention."
     assessed = assess_context(context)
     if assessed and assessed[1] == "P0":
         return assessed[1], assessed[2]
-    if extraction and extraction.incident_category == "flood" and worsening_road_flood(report.text):
+    if extraction and extraction.incident_category == "flood" and worsening_road_flood(context):
         return "P1", "The report describes rising water and people or traffic exposed to the flooded road."
     if assessed:
         return assessed[1], assessed[2]
-    if extraction and extraction.incident_category != "unknown":
+    if WATER_TREND.search(context):
+        return "P1", "Water is reported to be rising. Exposure and safe access are still unclear."
+    if context and extraction and extraction.incident_category != "unknown":
         return "P2", "A hazard or need was reported. Review the evidence and missing information."
     return "UNKNOWN", "There is insufficient information to assess urgency. If danger is immediate, call 112."
 
@@ -103,11 +111,14 @@ def next_question(
     options = ["Yes", "No", "Not sure", "Skip"]
     kinds = {item.category for item in hazards or []}
     if "breathing" not in addressed and "medical" in kinds and urgency in ("P0", "P1") and not re.search(
-        r"\b(?:breathing normally|cannot breathe|can't breathe|not breathing|no breathing)\b", supported, re.I,
+        r"\b(?:breathing normally|cannot breathe|can't breathe|not breathing|no breathing|gasping|"
+        r"difficulty breathing|trouble breathing|struggling to breathe|shortness of breath)\b", supported, re.I,
     ):
         return FollowUp(id="breathing", prompt="Is the person breathing normally, if you already know?", options=options)
-    if "electrical_contact" not in addressed and "electrical" in kinds and intent == "electricity" and not re.search(
-        r"\b(?:still touching|in contact with|no one is touching|nobody is touching)\b", supported, re.I,
+    if "electrical_contact" not in addressed and "electrical" in kinds and (
+        intent == "electricity" or re.search(r"\b(?:shocked|shock|electrocut\w*|fell near)\b", supported, re.I)
+    ) and not re.search(
+        r"\b(?:still touching|in contact with|no one is touching|nobody is touching|no(?: one)? was shocked)\b", supported, re.I,
     ):
         return FollowUp(id="electrical_contact", prompt="From what you already know, is anyone still in contact with electricity?", options=options)
     if "escape_obstructed" not in addressed and intent == "escape" and kinds and not re.search(
@@ -116,7 +127,7 @@ def next_question(
         supported, re.I,
     ):
         return FollowUp(id="escape_obstructed", prompt="Is the route blocked by a hazard you have already noticed?", options=options)
-    if "danger" not in addressed and not danger_known and urgency in ("P0", "P1", "UNKNOWN"):
+    if not (addressed & {"danger", "breathing", "electrical_contact", "escape_obstructed"}) and not danger_known and urgency in ("P0", "P1", "UNKNOWN"):
         prompt = (
             "Is anyone trapped, overcome by smoke or unable to get out safely?"
             if category == "fire" else "Is anyone trapped, seriously injured or in immediate danger?"
@@ -214,6 +225,19 @@ def apply_answer(result: Result, answer: Answer) -> Result:
         ]
     actions, answer_now = plan(hazards, result.category, urgency, result.mode, result.intent, urgency != "P3" or bool(hazards),
                                reported_obstruction(checks, answers))
+    if confirmation and confirmed_category:
+        instruction = (
+            "Tell the 112 call handler right away that the person is not breathing normally. Follow their first-aid instructions."
+            if confirmed_category == "medical" else
+            "Keep clear of the person and anything that may still be energized. Tell 112 that they are still in contact with electricity."
+        )
+        actions.insert(1, Guidance(
+            text=instruction, source="Ministry of Home Affairs · ERSS", url=ERS,
+            group="immediate", action_id=f"clarified-{confirmed_category}", hazard_ids=[f"hazard-{confirmed_category}"],
+            evidence_ids=[f"answer-{answer.question}"],
+        ))
+        if result.intent in ("medical", "electricity"):
+            answer_now = instruction
     revised = result.model_copy(update={
         "version": result.version + 1, "priority": urgency, "priority_reason": reason, "location": location,
         "checklist": actions, "answer_now": answer_now, "hazards": hazards, "answers": answers,
@@ -255,14 +279,17 @@ def analyze(
     context_text = "\n".join((report.text, transcript or "", *(
         extraction.image_observations if extraction and report.image else []
     )))
-    assessed = assess_context(" ".join(current_clauses(context_text)))
+    direct = [part for part in current_clauses(context_text) if evidence_role(part) == "observation"]
+    assessed = assess_context("\n".join(direct))
     if assessed and category == "unknown":
         category = assessed[0]
     urgency, why = priority(report, extraction, mode)
     location = report.location or (extraction.reported_location if extraction else None)
     reported_time = extraction.reported_event_time if extraction else None
     danger_known = bool(
-        KNOWN_PERSON_DANGER.search(NEGATED_DANGER.sub(" ", " ".join(current_clauses(context_text)))),
+        KNOWN_PERSON_DANGER.search(NEGATED_DANGER.sub(" ", " ".join(direct)))
+        or any(MEDICAL_URGENT.search(part) for part in direct)
+        or re.search(r"\b(?:no one|nobody) (?:is |was )?(?:trapped|injured|in danger)\b", " ".join(direct), re.I),
     )
     observation = extraction.image_observations if extraction and report.image else []
     sources = {
@@ -272,6 +299,27 @@ def analyze(
     }
     checks: list[Evidence] = []
     warnings: dict[str, FeedAlert] = {}
+    source_types = {"report-text": "Text", "image-1": "Image observation", "audio-1": "Audio transcript"}
+
+    def record_excerpt(excerpt: str, source_id: str, suggested: ClaimKind | None = None) -> Evidence:
+        role = evidence_role(excerpt)
+        kind = claim_kind(excerpt, mode == "forward")
+        unverified = mode == "forward" or kind == "area_warning" or role in ("third_party", "uncertain", "question")
+        explanation = (
+            "Forwarded claim. Check the issuer and original notice independently." if mode == "forward" else
+            "A third-party statement. Independent confirmation is pending." if role == "third_party" else
+            "The reporter expressed uncertainty or asked a question." if role in ("uncertain", "question") else
+            "Reported reassurance. This does not establish that conditions are safe." if kind == "opinion" else
+            "Attributed to the supplied report. Independent confirmation is pending."
+        )
+        return Evidence(
+            claim=clean(excerpt[:180]), excerpt=clean(excerpt), evidence_id=f"evidence-{len(checks) + 1}",
+            kind=kind if kind != "observed_condition" or suggested is None else suggested,
+            state="UNVERIFIED" if unverified else "USER_REPORTED",
+            source_type=source_types[source_id], source_id=source_id,
+            source_timestamp=reported_time if source_id != "image-1" else None,
+            verified_at=now, geography=clean(location or "Area unspecified"), explanation=explanation,
+        )
     # Exact CAP area names can match a place explicitly present in the report.
     # A comma-delimited city is useful without guessing district or state membership.
     reported_area = report.location or (location if location and fold(location) in fold(report.text) else "")
@@ -283,44 +331,32 @@ def analyze(
             for warning_category in ("flood", "severe_weather"):
                 if category == warning_category or any(
                     clause and support_excerpt(clause) and WARNING_TERMS[warning_category].search(clause)
-                    for clause in incident_clauses(context_text)
+                    for clause in direct
                 ):
                     for item in active_matches(feed, area, current_date, warning_category, now):
                         warnings.setdefault(item.external_id, item)
     for claim in extraction.extracted_claims if extraction else []:
         source = sources[claim.source_id]
         supported = source and fold(claim.excerpt) in fold(source)
-        source_type = {"report-text": "Text", "image-1": "Image observation", "audio-1": "Audio transcript"}
-        evidence = Evidence(
-            claim=clean(claim.excerpt[:180] if supported else claim.statement),
-            excerpt=clean(claim.excerpt) if supported else "",
-            evidence_id=f"evidence-{len(checks) + 1}", kind=claim.kind,
-            state="USER_REPORTED" if supported else "UNVERIFIED",
-            source_type=source_type[claim.source_id] if supported else "Model extraction",
-            source_id=claim.source_id if supported else "unlinked",
-            source_timestamp=reported_time if supported and claim.source_id != "image-1" else None,
-            verified_at=now, geography=clean(location or "Area unspecified"),
-            explanation="Attributed to the supplied report. Independent confirmation is pending."
-            if supported else "The extracted claim could not be matched to a supplied source.",
-        )
-        if supported and (mode == "forward" or claim.kind == "area_warning"):
-            evidence.state = (
-                "STALE" if feed.state == "stale" else
-                "SOURCE_UNAVAILABLE" if feed.state in ("unavailable", "disabled") else "UNVERIFIED"
-            )
-            evidence.explanation = (
-                "The official feed is unavailable or stale. This claim remains unresolved."
-                if feed.state in ("stale", "unavailable", "disabled") else
-                "The sampled feed could not confirm this specific wording or event."
-            )
-        checks.append(evidence)
+        excerpt = claim.excerpt
+        if supported:
+            excerpt = next((part for part in incident_clauses(source or "")
+                            if fold(claim.excerpt) in fold(part)), claim.excerpt)[:360]
+            if not any(item.source_id == claim.source_id and item.excerpt == clean(excerpt) for item in checks):
+                checks.append(record_excerpt(excerpt, claim.source_id, claim.kind))
+        else:
+            checks.append(Evidence(
+                claim=clean(claim.statement), excerpt="", evidence_id=f"evidence-{len(checks) + 1}", kind=claim.kind,
+                state="UNVERIFIED", source_type="Model extraction", source_id="unlinked", source_timestamp=None,
+                verified_at=now, geography=clean(location or "Area unspecified"),
+                explanation="The extracted claim could not be matched to a supplied source.",
+            ))
         warning_terms = WARNING_TERMS.get(claim.warning_category or "")
-        if supported and claim.kind == "area_warning" and warning_terms and warning_terms.search(claim.excerpt):
+        if supported and claim.kind == "area_warning" and WARNING.search(excerpt) and warning_terms and warning_terms.search(excerpt):
             for item in active_matches(feed, report.warning_area, report.warning_date, claim.warning_category, now):
                 warnings.setdefault(item.external_id, item)
     # Preserve contextual statements the model omitted without asserting their truth.
     if mode != "forward":
-        source_types = {"report-text": "Text", "image-1": "Image observation", "audio-1": "Audio transcript"}
         for source_id, content in sources.items():
             for sentence in incident_clauses(content or ""):
                 excerpt = sentence.strip()[:360]
@@ -328,18 +364,9 @@ def analyze(
                     break
                 if any(item.source_id == source_id and fold(excerpt) in fold(item.excerpt) for item in checks):
                     continue
-                opinion = REASSURANCE.search(excerpt)
-                resource = ACCESS_CONDITION.search(excerpt) and not support_excerpt(excerpt)
-                if opinion or resource or support_excerpt(excerpt):
-                    checks.append(Evidence(
-                        claim=clean(excerpt[:180]), excerpt=clean(excerpt), state="USER_REPORTED",
-                        source_type=source_types[source_id], source_id=source_id, source_timestamp=None, verified_at=now,
-                        geography=clean(location or "Area unspecified"), evidence_id=f"evidence-{len(checks) + 1}",
-                        kind="opinion" if opinion else "resource" if resource else "symptom" if MEDICAL_URGENT.search(excerpt) else "hazard",
-                        explanation="Reported reassurance does not lower risk." if opinion else
-                        "A reported access condition does not establish a safe escape route." if resource else
-                        "This excerpt was preserved from the attributed input for assessment.",
-                    ))
+                if evidence_role(excerpt) != "question" and (claim_kind(excerpt) != "observed_condition"
+                        or evidence_role(excerpt) != "observation" or used_fallback):
+                    checks.append(record_excerpt(excerpt, source_id))
     for warning in warnings.values():
         checks.append(Evidence(
             claim=f"An official {warning.category.replace('_', ' ') if warning.category else 'area'} warning covers {warning.area}.",
@@ -365,12 +392,20 @@ def analyze(
     hazards = detect(checks, category, active) if mode != "forward" else []
     if hazards and category not in {item.category for item in hazards}:
         category = hazards[0].category
+    if mode == "incident" and not hazards and urgency in ("P2", "UNKNOWN"):
+        category = "unknown"
+        urgency = "UNKNOWN"
+        why = "There is insufficient direct evidence to assess urgency. If danger is immediate, call 112."
     if active and hazards and ORDER[hazards[0].priority] < ORDER[urgency]:
         urgency = hazards[0].priority
         why = "The most urgent supporting evidence determines the overall severity."
     intent = detect_intent(" ".join((report.text, transcript or "")), extraction.user_intent if extraction else None)
     actions, answer_now = plan(hazards, category, urgency, mode, intent, active, reported_obstruction(checks, []))
-    people, count_basis = reported_count(context_text, extraction.reported_people_affected if extraction else None)
+    people, count_basis = reported_count(" ".join(direct), extraction.reported_people_affected if extraction else None)
+    local_language = language_for(report.text, report.language)
+    local_summary = local_extract(report, forward=mode == "forward") if extraction and not used_fallback and report.text and any(
+        evidence_role(part) in ("third_party", "uncertain") for part in incident_clauses(report.text)
+    ) else None
     missing = [clean(item) for item in extraction.missing_information] if extraction else []
     if not location:
         missing.insert(0, "Area or nearby public landmark")
@@ -385,13 +420,14 @@ def analyze(
         gemini_issue=gemini_issue,
         model=provider if extraction and not used_fallback else None,
         category=category,
-        summary=clean(extraction.normalized_summary) if extraction else
+        summary=clean((local_summary or extraction).normalized_summary) if extraction else
         "AI analysis is unavailable. The report has no extracted facts yet.",
-        language=clean(extraction.original_language) if extraction and extraction.original_language != "auto" else None,
+        language=clean(extraction.original_language) if extraction and extraction.original_language != "auto"
+        else (local_language if local_language != "auto" else None),
         location=clean(location) if location else None,
         people_affected=people, people_count_basis=clean(count_basis) if count_basis else None,
-        needs=unique_needs([*(extraction.reported_assistance_requirements if extraction else []),
-                            *(need for item in hazards for need in item.needs)]),
+        needs=unique_needs([*(need for item in hazards for need in item.needs),
+                            *(need for part in direct for need in assistance(part))]) if mode != "forward" else [],
         priority=urgency, priority_reason=why, evidence=checks, conflicts=conflicts,
         missing=list(dict.fromkeys(missing)),
         questions=[],
