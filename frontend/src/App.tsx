@@ -314,7 +314,9 @@ export function App() {
                 <div><label className="label" htmlFor="language">Report language</label>
                   <select id="language" value={language} onChange={event => setLanguage(event.target.value)}>
                     <option value="auto">Auto-detect</option>
-                    {['English', 'Hindi', 'Odia', 'Bengali', 'Hinglish'].map(item => <option key={item}>{item}</option>)}
+                    <option value="English">English (en)</option>
+                    <option value="Hindi">Hindi (hi)</option>
+                    {['Odia', 'Bengali', 'Hinglish'].map(item => <option key={item}>{item}</option>)}
                   </select></div>
               </div>
               {forward && <div className="form-grid">
