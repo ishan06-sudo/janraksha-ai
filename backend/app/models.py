@@ -14,6 +14,11 @@ Need = Literal["medical", "rescue", "shelter", "food", "water", "transport", "ot
 ClaimKind = Literal["area_warning", "observed_condition", "person", "infrastructure", "instruction", "other"]
 SourceID = Literal["report-text", "image-1", "audio-1"]
 WarningCategory = Literal["flood", "severe_weather", "fire"]
+GeminiIssue = Literal[
+    "missing_key", "credentials", "quota", "model_access", "request_rejected",
+    "timeout", "connection", "upstream", "invalid_response",
+]
+FeedState = Literal["available", "partial", "stale", "unavailable", "disabled"]
 
 
 class StrictModel(BaseModel):
@@ -88,9 +93,11 @@ class FeedAlert(StrictModel):
 
 
 class Feed(StrictModel):
-    state: Literal["available", "stale", "unavailable", "disabled"]
+    state: FeedState
     checked_at: datetime | None
     alerts: list[FeedAlert]
+    attempted_at: datetime | None = None
+    issue: Literal["network", "upstream", "format", "partial"] | None = None
 
 
 class Evidence(StrictModel):
@@ -122,7 +129,8 @@ class Result(StrictModel):
     state: Literal["READY", "REVIEW_REQUIRED", "NEEDS_RETRY"]
     version: int
     created_at: datetime
-    analysis_status: Literal["gemini", "unavailable", "synthetic"]
+    analysis_status: Literal["gemini", "local_fallback", "unavailable", "synthetic"]
+    gemini_issue: GeminiIssue | None = None
     model: str | None
     category: Category
     summary: str
@@ -139,7 +147,8 @@ class Result(StrictModel):
     observations: list[str]
     policy_version: str
     checklist: list[Guidance]
-    feed_state: Literal["available", "stale", "unavailable", "disabled", "synthetic"]
+    feed_state: FeedState | Literal["synthetic"]
+    feed_checked_at: datetime | None = None
     warnings: list[FeedAlert]
 
 

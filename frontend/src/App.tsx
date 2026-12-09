@@ -68,7 +68,9 @@ function Trust() {
         <div><dt>NDMA SACHET</dt><dd>{feedLabels[feed?.state ?? status?.feed ?? 'not checked']}</dd></div></dl>
       <button className="secondary" onClick={() => void check()} disabled={busy}>{busy ? 'Checking…' : 'Check official alert feed'}</button>
       {note && <p role="alert">{note}</p>}
-      {feed && <p role="status">{feed.alerts.length} active CAP entries in the sampled response. A feed sample never establishes that an area is safe.</p>}
+      {feed && <p role="status">{['unavailable', 'disabled'].includes(feed.state)
+        ? 'The public alert feed could not be checked. Open the official portal for current warnings.'
+        : feed.alerts.length + ' active CAP entries in the sampled response. A feed sample never establishes that an area is safe.'}</p>}
       {feed?.alerts.slice(0, 5).map(item => <p key={item.external_id + item.area + item.headline}>
         <a href={item.url}>{item.headline}</a><br /><small>{item.area} · {item.authority}</small></p>)}
       <p><a className="text-link" href="https://sachet.ndma.gov.in/CapFeed">Go to the official NDMA portal <ArrowUpRight size={16} /></a></p>

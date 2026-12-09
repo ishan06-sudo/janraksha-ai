@@ -14,10 +14,12 @@ export type Evidence = {
 export type Result = {
   id: string; mode: 'incident' | 'forward' | 'simulation'; state: string; version: number
   created_at: string; analysis_status: string; model: string | null; category: Category; summary: string
+  gemini_issue?: string | null
   language: string | null; location: string | null; people_affected: number | null; needs: string[]
   priority: string; priority_reason: string; evidence: Evidence[]; conflicts: [string, string][]
   missing: string[]; questions: string[]; observations: string[]; policy_version: string
-  checklist: {text: string; source: string; url: string}[]; feed_state: string; warnings: Alert[]
+  checklist: {text: string; source: string; url: string}[]; feed_state: string; feed_checked_at?: string | null
+  warnings: Alert[]
 }
 export type Packet = {
   label: string; incident_id: string; category: Category; priority: string; timestamp: string
@@ -26,7 +28,7 @@ export type Packet = {
 export type Status = {
   gemini: string; feed: string; model: string | null; official_source: string; source_url: string
 }
-export type Feed = {state: string; checked_at: string | null; alerts: Alert[]}
+export type Feed = {state: string; checked_at: string | null; attempted_at?: string | null; alerts: Alert[]}
 
 export const categories: Record<Category, string> = {
   flood: 'Flooding', severe_weather: 'Severe weather', fire: 'Fire or smoke', road: 'Road hazard',
@@ -44,7 +46,19 @@ export const priorityLabels: Record<string, string> = {
 }
 export const feedLabels: Record<string, string> = {
   unavailable: 'Source unavailable', disabled: 'Source disabled', stale: 'Stale data',
-  available: 'Feed checked', synthetic: 'Synthetic fixture', 'not checked': 'Check the feed on demand',
+  available: 'Public feed checked', partial: 'Part of the public feed checked',
+  synthetic: 'Synthetic fixture', 'not checked': 'Check the feed on demand',
+}
+export const geminiIssues: Record<string, string> = {
+  missing_key: 'The server needs a Gemini API key in its private configuration.',
+  credentials: 'Google rejected the server credential or its permissions.',
+  quota: 'Gemini is at its request or usage limit. Try again after capacity is restored.',
+  model_access: 'The configured Gemini model is unavailable to this project.',
+  request_rejected: 'Gemini could not accept the analysis request.',
+  connection: 'The server could not connect to Gemini.',
+  timeout: 'Gemini did not answer before the analysis deadline.',
+  upstream: 'Gemini returned a temporary service error.',
+  invalid_response: 'Gemini returned an incomplete or invalid analysis.',
 }
 
 export function stamp(value: string): string {

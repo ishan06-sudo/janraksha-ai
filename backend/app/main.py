@@ -63,7 +63,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         live_ai = Gemini(cfg.gemini_key, cfg.model) if cfg.gemini_key and provider is None else None
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(3.5, connect=2.5), follow_redirects=False, trust_env=False, transport=alert_transport,
+            timeout=httpx.Timeout(5, connect=4), follow_redirects=False, trust_env=False, transport=alert_transport,
             headers={"User-Agent": "Janraksha-AI/0.1 (+public warning reader)"},
         ) as http:
             alerts = Sachet(cfg.live_alerts, http)

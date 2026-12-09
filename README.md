@@ -17,6 +17,7 @@ JANRAKSHA turns a distress message, photo or PCM WAV recording into a structured
 
 - **Citizen reporting** accepts combined text, JPEG/PNG and PCM WAV. The form offers automatic language detection and English, Hindi, Odia, Bengali and Hinglish hints.
 - **Evidence Passport** shows attribution, excerpts, the source and check times, status, geography and reasoning. The official integration samples the public NDMA SACHET All-India RSS index and consumes CAP documents using fixed provider endpoints.
+- **Provider outages** keep a clearly identified, rules-based text result with exact excerpts, reported landmarks, hazard triage and sourced safety guidance. Photo and audio interpretation requires Gemini. The public NDMA feed requires no application key.
 - **Safety** keeps urgency independent of corroboration. The call link and guidance work during provider failures. The offline page is cached after a first connected visit.
 - **Sharing** previews a redacted packet before copy, print, JSON download or device sharing. Opening a share target cannot establish delivery.
 - **Synthetic operations** uses fictional data and tab-local actions. Real operator endpoints deny access.

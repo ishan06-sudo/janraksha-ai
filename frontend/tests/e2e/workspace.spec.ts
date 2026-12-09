@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
 
-test('desktop reporting, transparent provider fallback, private refresh and deletion', async ({page, context}) => {
+test('desktop reporting, transparent provider fallback and private refresh', async ({page, context}) => {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   await page.goto('/')
@@ -9,18 +9,20 @@ test('desktop reporting, transparent provider fallback, private refresh and dele
   await expect(page.getByRole('link', {name: 'Call 112', exact: true})).toHaveAttribute('href', 'tel:112')
   expect((await new AxeBuilder({page}).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([])
   const report = page.getByRole('textbox', {name: 'What happened?'})
-  await report.fill('Two people trapped near a fictional bridge. Water is rising.')
+  await report.fill('Heavy rain caused waterlogging near Patia Square, Bhubaneswar. People are trying to cross the flooded road and the water level has been increasing.')
   await page.getByRole('checkbox', {name: 'I agree to send this input to Gemini for analysis.'}).check()
   await page.getByRole('button', {name: 'Analyze & verify'}).click()
   await expect(page.getByRole('heading', {name: 'Analysis and next steps'})).toBeVisible()
-  await expect(page.getByText('Possible immediate danger', {exact: true})).toBeVisible()
-  await expect(page.getByText('Gemini analysis unavailable', {exact: false})).toBeVisible()
+  await expect(page.getByText('Urgent assistance', {exact: true})).toBeVisible()
+  await expect(page.getByText('Patia Square, Bhubaneswar', {exact: true})).toBeVisible()
+  await expect(page.getByText('Local text analysis · Gemini unavailable', {exact: true})).toBeVisible()
+  await expect(page.getByText('User reported', {exact: true}).first()).toBeVisible()
   const privateURL = page.url()
   await page.reload()
   await expect(page.getByRole('heading', {name: 'Analysis and next steps'})).toBeVisible()
   await page.getByRole('button', {name: 'Preview packet'}).click()
   await expect(page.locator('.packet-preview')).toContainText('Redacted action packet')
-  await expect(page.locator('.packet-preview')).not.toContainText('fictional bridge')
+  await expect(page.locator('.packet-preview')).not.toContainText('Patia Square')
   await context.clearCookies()
   await page.reload()
   await expect(page.getByRole('alert')).toContainText('private session')

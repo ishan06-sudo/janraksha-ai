@@ -4,7 +4,8 @@ from datetime import UTC, date, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from .models import ActionPacket, Evidence, Extraction, Feed, FeedAlert, Guidance, Result, Submission
+from .fallback import local_extract, worsening_road_flood
+from .models import ActionPacket, Evidence, Extraction, Feed, FeedAlert, GeminiIssue, Guidance, Result, Submission
 
 ERS = "https://www.mha.gov.in/emergency-response-support-system-erss"
 FLOODS = "https://dgfscdhg.gov.in/urban-floods"
@@ -28,6 +29,9 @@ WARNING_TERMS = {
     "severe_weather": re.compile(r"\b(?:cyclone|cyclonic|thunderstorm|severe weather)\b|चक्रवात|ବାତ୍ୟା|ঘূর্ণিঝড়", re.I),
     "fire": re.compile(r"\b(?:wildfire|fire)\b|आग|ଅଗ୍ନିକାଣ୍ଡ|আগুন", re.I),
 }
+# The Khordha district administration records Patia and Bhubaneswar within Khordha.
+# https://khordha.odisha.gov.in/en/basic-page/support-infrastructure
+DISTRICT_ALIASES = {"bhubaneswar": ("Khordha", "Khordha, Odisha", "Khurda", "Khurda, Odisha")}
 
 
 def clean(text: str) -> str:
@@ -65,6 +69,8 @@ def priority(report: Submission, extraction: Extraction | None, mode: Mode) -> t
         return "P0", "The report may describe immediate danger. The signal is unverified and warrants prompt attention."
     if extraction and set(extraction.reported_assistance_requirements) & {"medical", "rescue", "shelter"}:
         return "P1", "The reporter may need time-sensitive assistance."
+    if extraction and extraction.incident_category == "flood" and worsening_road_flood(report.text):
+        return "P1", "The report describes rising water and people or traffic exposed to the flooded road."
     if extraction and extraction.incident_category != "unknown":
         return "P2", "A hazard or need was reported. Review the evidence and missing information."
     return "UNKNOWN", "There is insufficient information to assess urgency. If danger is immediate, call 112."
@@ -73,7 +79,7 @@ def priority(report: Submission, extraction: Extraction | None, mode: Mode) -> t
 def active_matches(
     feed: Feed, area: str, day: str, category: str | None, now: datetime,
 ) -> list[FeedAlert]:
-    if not (feed.state == "available" and feed.checked_at and area and day and category):
+    if not (feed.state in ("available", "partial") and feed.checked_at and area and day and category):
         return []
     if not 0 <= (now - feed.checked_at).total_seconds() <= 300:
         return []
@@ -87,9 +93,13 @@ def active_matches(
 
 def analyze(
     identifier: str, version: int, created: datetime, mode: Mode, report: Submission,
-    extraction: Extraction | None, provider: str | None, feed: Feed,
+    extraction: Extraction | None, provider: str | None, feed: Feed, gemini_issue: GeminiIssue | None = None,
 ) -> Result:
     now = datetime.now(UTC)
+    used_fallback = False
+    if extraction is None and mode != "simulation":
+        extraction = local_extract(report, forward=mode == "forward")
+        used_fallback = extraction is not None
     category = extraction.incident_category if extraction else "unknown"
     urgency, why = priority(report, extraction, mode)
     location = report.location or (extraction.reported_location if extraction else None)
@@ -102,10 +112,16 @@ def analyze(
     }
     checks: list[Evidence] = []
     warnings: dict[str, FeedAlert] = {}
-    if mode == "incident" and report.location:
+    # Exact CAP area names can match a place explicitly present in the report.
+    # A comma-delimited city is useful without guessing district or state membership.
+    reported_area = report.location or (location if location and fold(location) in fold(report.text) else "")
+    if mode == "incident" and reported_area:
         current_date = now.astimezone(IST).date().isoformat()
-        for item in active_matches(feed, report.location, current_date, category, now):
-            warnings.setdefault(item.external_id, item)
+        parts = [part.strip() for part in reported_area.split(",")]
+        district_areas = [alias for part in parts for alias in DISTRICT_ALIASES.get(fold(part), ())]
+        for area in dict.fromkeys((reported_area, *parts[1:], *district_areas)):
+            for item in active_matches(feed, area, current_date, category, now):
+                warnings.setdefault(item.external_id, item)
     for claim in extraction.extracted_claims if extraction else []:
         source = sources[claim.source_id]
         supported = source and fold(claim.excerpt) in fold(source)
@@ -127,7 +143,7 @@ def analyze(
             )
             evidence.explanation = (
                 "The official feed is unavailable or stale. This claim remains unresolved."
-                if feed.state != "available" else
+                if feed.state in ("stale", "unavailable", "disabled") else
                 "The sampled feed could not confirm this specific wording or event."
             )
         checks.append(evidence)
@@ -138,11 +154,15 @@ def analyze(
     for warning in warnings.values():
         checks.append(Evidence(
             claim=f"An official {warning.category.replace('_', ' ') if warning.category else 'area'} warning covers {warning.area}.",
-            excerpt=warning.headline, state="OFFICIALLY_CORROBORATED", source_type="NDMA SACHET CAP",
+            excerpt=warning.headline, state="OFFICIALLY_CORROBORATED" if feed.state == "available" else "UNVERIFIED",
+            source_type="NDMA SACHET CAP",
             source_id=warning.external_id, source_timestamp=warning.effective, verified_at=now,
             geography=warning.area, official_alert=warning,
-            explanation="A current official warning matches the supplied area and hazard category. "
-                        "It establishes an area warning only.",
+            explanation=(
+                "A current official warning matches the reported area and hazard. Its scope is the warning area."
+                if feed.state == "available" else
+                "An official document matched the area, but the feed was incomplete. Confirm the latest issuing status."
+            ),
         ))
     # A model can suggest a conflict. Only display it if both sides exist in the provided input.
     conflicts: list[tuple[str, str]] = []
@@ -158,14 +178,16 @@ def analyze(
         missing.append("Number of people affected, if known")
     return Result(
         id=identifier, created_at=created, version=version, mode=mode,
-        state=("NEEDS_RETRY" if not extraction else
+        state=("NEEDS_RETRY" if not extraction or used_fallback else
                "REVIEW_REQUIRED" if conflicts or urgency in ("P0", "P1", "UNKNOWN") else "READY"),
-        analysis_status="synthetic" if mode == "simulation" else "gemini" if extraction else "unavailable",
-        model=provider if extraction else None,
+        analysis_status=("synthetic" if mode == "simulation" else "local_fallback" if used_fallback
+                         else "gemini" if extraction else "unavailable"),
+        gemini_issue=gemini_issue,
+        model=provider if extraction and not used_fallback else None,
         category=category,
         summary=clean(extraction.normalized_summary) if extraction else
         "AI analysis is unavailable. The report has no extracted facts yet.",
-        language=clean(extraction.original_language) if extraction else None,
+        language=clean(extraction.original_language) if extraction and extraction.original_language != "auto" else None,
         location=clean(location) if location else None,
         people_affected=extraction.reported_people_affected if extraction else None,
         needs=extraction.reported_assistance_requirements if extraction else [],
@@ -174,7 +196,8 @@ def analyze(
         questions=[clean(item) for item in extraction.clarification_questions] if extraction else [],
         observations=[clean(item) for item in observation],
         policy_version=POLICY, checklist=checklist(category, mode),
-        feed_state="synthetic" if mode == "simulation" else feed.state, warnings=list(warnings.values()),
+        feed_state="synthetic" if mode == "simulation" else feed.state,
+        feed_checked_at=feed.checked_at if mode != "simulation" else None, warnings=list(warnings.values()),
     )
 
 

@@ -34,7 +34,7 @@ Pop-Location
 
 Expected output includes `Uvicorn running on http://127.0.0.1:8000`. Keep this terminal open. Open [the local app](http://127.0.0.1:8000) and click **Rising floodwater**. Use Ctrl+C in the server terminal to stop it. For another command while serving, use a second PowerShell terminal in the same project folder. If port 8000 is busy, set `$env:PORT='8010'` and use the corresponding URL.
 
-The first local start creates an ignored SQLite database and private session-signing file under `.data`. Opening the fictional demo does not require credentials. Real analysis with no key returns the visible provider-unavailable path.
+The first local start creates an ignored SQLite database and private session-signing file under `.data`. The fictional demo requires no credentials. When Gemini is unavailable, a text report can still show a labeled local analysis with exact excerpts and safety guidance. Gemini is required to interpret photo and audio attachments.
 
 ## Connect the organizer Gemini key
 
@@ -54,6 +54,8 @@ Run one fictional provider check in the project root after approving the quota u
 ```
 
 Expected output is the model, schema version, category and claim count. If it returns an unavailable message, check the configured model, account quota and connection privately. Start the app again and submit a fictional test report through **Analyze & verify**.
+
+If you already have a report open that says Gemini is unavailable, refresh the page after restarting and choose **Retry analysis**. Paste the original report into the form if the browser no longer has it. Under **Trust centre**, **Check official alert feed** checks the public SACHET feed without an API key.
 
 ## Validate locally
 

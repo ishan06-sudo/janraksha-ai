@@ -125,6 +125,19 @@ def test_current_area_warning_is_separate_from_a_person_report():
     assert result.warnings == [CAP_ALERT]
 
 
+@pytest.mark.parametrize("state,expected", [("available", "OFFICIALLY_CORROBORATED"), ("partial", "UNVERIFIED")])
+def test_flood_report_can_find_bhubaneswars_district_warning(state, expected):
+    report = Submission(text="Heavy rain caused waterlogging near Patia Square, Bhubaneswar.", consent=True)
+    warning = CAP_ALERT.model_copy(update={"area": "Khordha, Odisha"})
+    result = analyze("test", 1, NOW, "incident", report, None, None, Feed(
+        state=state, checked_at=NOW, alerts=[warning],
+    ))
+    assert result.location == "Patia Square, Bhubaneswar"
+    assert result.warnings == [warning]
+    assert result.evidence[0].state == "USER_REPORTED"
+    assert result.evidence[-1].state == expected
+
+
 @pytest.mark.parametrize("flag", ["Actual", "Test", "Exercise", "Draft"])
 def test_cap_accepts_actual_public_active_only(flag):
     assert bool(parse_cap(cap_xml(status=flag), CAP_ID, NOW)) == (flag == "Actual")
@@ -135,6 +148,15 @@ def test_expired_and_cancelled_cap_and_xml_entity():
     assert not parse_cap(cap_xml(kind="Cancel"), CAP_ID, NOW)
     with pytest.raises(DTDForbidden):
         rss_ids(b'<!DOCTYPE rss [<!ENTITY invalid SYSTEM "urn:fixture">]><rss><channel/></rss>')
+
+
+def test_rss_accepts_relative_documents_and_upgrades_legacy_scheme():
+    xml = b"""<rss><channel>
+      <item><link>/cap_public_website/FetchXMLFile?identifier=123451</link></item>
+      <item><link>http://sachet.ndma.gov.in/cap_public_website/FetchXMLFile?identifier=123452</link></item>
+      <item><link>//outside.example/cap_public_website/FetchXMLFile?identifier=123453</link></item>
+    </channel></rss>"""
+    assert rss_ids(xml) == ["123451", "123452"]
 
 
 def test_feed_fetches_only_allowlisted_links_and_drops_cancelled_entries(tmp_path):
@@ -183,3 +205,19 @@ def test_conditional_refresh_and_stale_snapshot(tmp_path):
         app.state.flow.alerts.next_check = 0
         responses.append("down")
         assert client.get("/api/v1/official-alerts").json()["state"] == "stale"
+
+
+def test_feed_keeps_valid_cap_and_marks_partial_when_another_document_fails(tmp_path):
+    def fetch(request):
+        if str(request.url) == RSS:
+            return httpx.Response(200, content=rss_xml(CAP_ID, "123452"))
+        if request.url.params["identifier"] == "123452":
+            return httpx.Response(503)
+        return httpx.Response(200, content=cap_xml(kind="Update"))
+
+    with TestClient(create_app(Settings(local_db=tmp_path / "partial.db"), alert_transport=httpx.MockTransport(fetch))) as client:
+        payload = client.get("/api/v1/official-alerts").json()
+        assert payload["state"] == "partial"
+        assert payload["issue"] == "partial"
+        assert payload["checked_at"]
+        assert [item["external_id"] for item in payload["alerts"]] == [CAP_ID]

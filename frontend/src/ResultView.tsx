@@ -1,6 +1,6 @@
 import { Check, ChevronDown, Clipboard, Download, ExternalLink, ListChecks, Printer, Share2, Shield, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { api, categories, download, feedLabels, packetText, priorityLabels, stamp, states } from './api'
+import { api, categories, download, feedLabels, geminiIssues, packetText, priorityLabels, stamp, states } from './api'
 import type { Packet, Result } from './api'
 
 export function ResultView({result, outage, onEdit, onDelete}: {
@@ -11,6 +11,8 @@ export function ResultView({result, outage, onEdit, onDelete}: {
   const [confirmDelete, setConfirmDelete] = useState(false)
   useEffect(() => { setPacket(null); setShareNote(''); setConfirmDelete(false) }, [result])
   const synthetic = result.mode === 'simulation'
+  const local = result.analysis_status === 'local_fallback'
+  const sourceIncomplete = !['available', 'synthetic'].includes(result.feed_state)
 
   async function prepare() {
     setShareNote('')
@@ -39,13 +41,16 @@ export function ResultView({result, outage, onEdit, onDelete}: {
       <div className="eyebrow">{synthetic ? 'Fictional simulation' : 'Private analysis'} · Version {result.version}</div>
       <h2>{synthetic ? 'Scenario result' : 'Analysis and next steps'}</h2>
       <p>{result.analysis_status === 'gemini' ? 'Structured by ' + result.model : synthetic
-        ? 'Synthetic extraction · no live provider call' : 'Gemini analysis unavailable · safety guidance remains active'}</p>
+        ? 'Synthetic extraction · no live provider call' : local
+        ? 'Local text analysis · Gemini unavailable' : 'Gemini analysis unavailable · safety guidance remains active'}</p>
+      {!synthetic && result.gemini_issue && <p>{geminiIssues[result.gemini_issue]}</p>}
     </div></header>
     <section className={'priority-panel ' + (result.priority === 'P0' ? 'critical' : '')}>
       <TriangleAlert size={22} />
-      <div><h3>{priorityLabels[result.priority]}</h3><p>{result.priority_reason}</p><p>{result.checklist[0]?.text}</p></div>
+      <div><h3>{priorityLabels[result.priority]}</h3><p>{result.priority_reason}</p></div>
     </section>
     <section className="result-section"><h3>Incident summary</h3><p>{result.summary}</p>
+      {local && <p>Details and excerpts come from the submitted text. Reports with photos or audio need Gemini to interpret those attachments.</p>}
       <dl className="facts"><div><dt>Category</dt><dd>{categories[result.category]}</dd></div>
         <div><dt>Reported area</dt><dd>{result.location ?? 'Unknown'}</dd></div>
         <div><dt>People affected</dt><dd>{result.people_affected ?? 'Unknown'}</dd></div>
@@ -76,9 +81,11 @@ export function ResultView({result, outage, onEdit, onDelete}: {
       <li key={item.text}><Check size={16} /><span>{item.text} <a href={item.url}>{item.source}</a></span></li>)}</ol>
       <small>Policy {result.policy_version}</small>
     </section>
-    <section className="result-section"><h3>Official warnings</h3><p>{feedLabels[result.feed_state] ?? result.feed_state}.</p>
-      {result.warnings.length ? <ul>{result.warnings.map(item => <li key={item.external_id}><a href={item.url}>{item.headline}</a> · {item.authority}</li>)}</ul> :
-        <p>No current area warning was matched. Check the <a href="https://sachet.ndma.gov.in/">official NDMA portal</a> for updates.</p>}
+    <section className="result-section"><h3>Official warnings</h3><p>{feedLabels[result.feed_state] ?? result.feed_state}.
+      {result.feed_checked_at && ' Last successful check ' + stamp(result.feed_checked_at) + '.'}</p>
+      {result.warnings.length > 0 && <ul>{result.warnings.map(item => <li key={item.external_id}><a href={item.url}>{item.headline}</a> · {item.authority}</li>)}</ul>}
+      {sourceIncomplete ? <p>Verification is incomplete. Check the <a href="https://sachet.ndma.gov.in/">official NDMA portal</a> for current warnings.</p>
+        : result.warnings.length === 0 && <p>The checked sample contained no matching area warning. Check the <a href="https://sachet.ndma.gov.in/">official NDMA portal</a> for current warnings.</p>}
     </section>
     <section className="result-section"><h3>Action packet</h3>
       <p>Preview the redacted packet before copying or sharing.</p>

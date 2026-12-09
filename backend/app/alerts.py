@@ -31,14 +31,24 @@ def rss_ids(raw: bytes) -> list[str]:
     root = parse_xml(raw)
     if root.tag != "rss" or root.find("channel") is None:
         raise ValueError("Unexpected RSS format")
-    ids: list[str] = []
-    for item in root.findall("channel/item"):
+    items = root.findall("channel/item")
+    ids: dict[str, bool] = {}
+    for item in items:
         url = urlsplit(item.findtext("link", ""))
         match = re.fullmatch(r"identifier=([0-9]{5,32})", url.query)
-        if url.scheme == "https" and url.netloc == "sachet.ndma.gov.in" and url.path == CAP_PATH and match:
-            if match[1] not in ids:
-                ids.append(match[1])
-    return ids
+        official = (url.scheme in ("http", "https") and url.netloc == "sachet.ndma.gov.in") or (
+            not url.netloc and not url.scheme
+        )
+        # Extract IDs from known link forms; actual requests always use fixed HTTPS.
+        if official and url.path == CAP_PATH and match:
+            metadata = " ".join((item.findtext("title", ""), item.findtext("description", "")))
+            area = re.search(r"\b(?:Odisha|Orissa|Bhubaneswar|Khordha|Khurda)\b|ଓଡ଼ିଶା|ଖୋର୍ଦ୍ଧା", metadata, re.I)
+            ids[match[1]] = ids.get(match[1], False) or bool(area)
+    if items and not ids:
+        raise ValueError("RSS entries contain no recognized SACHET documents")
+    # Prefer a few Odisha entries locally while still checking the latest national notices.
+    regional = [key for key, matches in ids.items() if matches][:5]
+    return list(dict.fromkeys([*regional, *ids]))
 
 
 def parse_cap(raw: bytes, identifier: str, now: datetime) -> list[FeedAlert]:
@@ -48,10 +58,8 @@ def parse_cap(raw: bytes, identifier: str, now: datetime) -> list[FeedAlert]:
         raise ValueError("Unexpected CAP format")
     if (
         find(CAP + "status") != "Actual" or find(CAP + "scope") != "Public"
-        or find(CAP + "msgType") != "Alert"
+        or find(CAP + "msgType") not in ("Alert", "Update")
     ):
-        # Updates and cancellations require a linked authoritative lifecycle. The
-        # adapter accepts only current original alerts and removes referenced IDs.
         return []
     alerts: list[FeedAlert] = []
     for info in root.findall(CAP + "info")[:8]:
@@ -125,39 +133,50 @@ class Sachet:
                 return self.current_view()
             now = datetime.now(UTC)
             try:
-                async with asyncio.timeout(5):
-                    ids = rss_ids(await self.get_xml(RSS))
-                    if len(ids) > 12:
-                        # The view explicitly samples the public feed. It is never
-                        # used to assert that a warning does not exist.
-                        ids = ids[:12]
+                async with asyncio.timeout(11):
+                    ids = rss_ids(await self.get_xml(RSS))[:12]
                     docs = await asyncio.gather(*(
                         self.get_xml(f"{SOURCE}{CAP_PATH}?identifier={item}") for item in ids
                     ), return_exceptions=True)
-                if any(isinstance(document, BaseException) for document in docs):
-                    raise ValueError("Partial CAP feed retrieval")
-                records: dict[tuple[str, str, str], FeedAlert] = {}
-                revised: set[str] = set()
+                records: dict[tuple[str, str, str, str], FeedAlert] = {}
+                revised: set[tuple[str, str]] = set()
+                failures: list[BaseException] = []
                 for identifier, document in zip(ids, docs, strict=True):
                     if not isinstance(document, bytes):
-                        raise ValueError("Missing CAP document")
-                    root = parse_xml(document)
-                    if root.tag == CAP + "alert" and root.findtext(CAP + "msgType") in ("Update", "Cancel"):
-                        for entry in root.findtext(CAP + "references", "").split():
-                            fields = entry.split(",")
-                            if len(fields) == 3:
-                                revised.add(fields[1])
-                    source_id = root.findtext(CAP + "identifier", "")
-                    for alert in parse_cap(document, identifier, now):
-                        records.setdefault((source_id or identifier, alert.area, alert.headline), alert)
-                active = [alert for key, alert in records.items() if key[0] not in revised]
-                self.snapshot = Feed(state="available", checked_at=now, alerts=active[:30])
-                self.next_check = monotonic() + 300
-            except XML_FAILURES:
+                        failures.append(document)
+                        continue
+                    try:
+                        root = parse_xml(document)
+                        alerts = parse_cap(document, identifier, now)
+                    except XML_FAILURES as exc:
+                        failures.append(exc)
+                        continue
+                    sender = root.findtext(CAP + "sender", "")
+                    if sender and root.findtext(CAP + "status") == "Actual" and root.findtext(CAP + "scope") == "Public":
+                        if root.findtext(CAP + "msgType") in ("Update", "Cancel"):
+                            for entry in root.findtext(CAP + "references", "").split():
+                                fields = entry.split(",")
+                                if len(fields) == 3 and fields[0] == sender:
+                                    revised.add((sender, fields[1]))
+                    source_id = root.findtext(CAP + "identifier") or identifier
+                    for alert in alerts:
+                        records.setdefault((sender, source_id, alert.area, alert.headline), alert)
+                if ids and len(failures) == len(ids):
+                    raise failures[0]
+                active = [alert for key, alert in records.items() if (key[0], key[1]) not in revised]
+                self.snapshot = Feed(
+                    state="partial" if failures else "available", checked_at=now, attempted_at=now,
+                    issue="partial" if failures else None, alerts=active[:30],
+                )
+                self.next_check = monotonic() + (60 if failures else 300)
+            except XML_FAILURES as exc:
                 cached = self.snapshot.checked_at
                 recent = cached and (now - cached).total_seconds() <= 1800
                 self.snapshot = Feed(
                     state="stale" if recent else "unavailable", checked_at=cached,
+                    attempted_at=now,
+                    issue="network" if isinstance(exc, (httpx.TransportError, TimeoutError))
+                    else "upstream" if isinstance(exc, httpx.HTTPStatusError) else "format",
                     alerts=[item for item in self.snapshot.alerts if item.expires > now] if recent else [],
                 )
                 self.next_check = monotonic() + 60

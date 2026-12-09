@@ -1,6 +1,6 @@
 # Cloud Run deployment
 
-**State** · Deployment approved for project `janraksha-ai`. Google Cloud sign-in, credits, Secret Manager values, Firestore and a live Gemini check are pending. No Cloud Run URL or deployed revision has been recorded.
+**State** · Deployment approved for project `janraksha-ai`. The local Gemini check passed. Google Cloud sign-in, credits, Secret Manager values, Firestore and the deployed Gemini and NDMA smoke checks are pending. No Cloud Run URL or deployed revision has been recorded.
 
 ## Check the intended project
 

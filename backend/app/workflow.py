@@ -15,7 +15,7 @@ from .config import Settings
 from .decision import analyze
 from .gemini import AIProvider, ExtractionUnavailable
 from .media import InvalidMedia, normalize_audio, normalize_image
-from .models import Extraction, Result, Submission
+from .models import Extraction, GeminiIssue, Result, Submission
 from .security import Access, Sessions
 from .store import Record, Store
 
@@ -142,13 +142,14 @@ class Workflow:
             if existing:
                 return existing
             extraction: Extraction | None = None
+            gemini_issue: GeminiIssue | None = "missing_key" if self.ai is None else None
             feed_task = asyncio.create_task(self.alerts.get())
             try:
                 if self.ai:
                     try:
                         extraction = await self.ai.extract(report, image, audio)
-                    except ExtractionUnavailable:
-                        pass
+                    except ExtractionUnavailable as exc:
+                        gemini_issue = exc.reason
                 feed = await feed_task
             finally:
                 if not feed_task.done():
@@ -159,7 +160,7 @@ class Workflow:
             result = analyze(
                 identifier, previous.version + 1 if previous else 1,
                 previous.created_at if previous else created, mode, report, extraction,
-                self.ai.model if self.ai else None, feed,
+                self.ai.model if self.ai else None, feed, gemini_issue=gemini_issue,
             )
 
             def finish(current: Record | None) -> tuple[Record, Result]:

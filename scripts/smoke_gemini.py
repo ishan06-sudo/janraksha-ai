@@ -19,8 +19,8 @@ async def main() -> None:
         ), None, None)
         print(f"Gemini {client.model} returned schema {result.schema_version}; "
               f"category={result.incident_category}; claims={len(result.extracted_claims)}")
-    except ExtractionUnavailable:
-        raise SystemExit("Gemini did not return a usable extraction. Check model access, quota and connectivity.") from None
+    except ExtractionUnavailable as exc:
+        raise SystemExit(f"Gemini analysis unavailable ({exc.reason}).") from None
     finally:
         await client.close()
 

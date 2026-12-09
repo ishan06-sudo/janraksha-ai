@@ -138,10 +138,10 @@ def test_retry_after_provider_failure(tmp_path):
     settings = Settings(local_db=tmp_path / "retry.db", live_alerts=False)
     with TestClient(create_app(settings, provider=Unavailable())) as client:
         first = submit(client)
-        assert first.json()["analysis_status"] == "unavailable"
+        assert first.json()["analysis_status"] == "local_fallback"
         assert first.json()["state"] == "NEEDS_RETRY"
         assert first.json()["priority"] == "P0"
-        assert first.json()["evidence"] == []
+        assert first.json()["evidence"][0]["state"] == "USER_REPORTED"
         assert first.json()["checklist"]
         retried = client.post(
             f'/api/v1/incidents/{first.json()["id"]}/retry',
@@ -149,6 +149,30 @@ def test_retry_after_provider_failure(tmp_path):
         )
         assert retried.status_code == 200
         assert retried.json()["version"] == 2
+
+
+def test_flood_attribution_when_server_key_is_missing(tmp_path):
+    report = (
+        "Heavy rain caused severe waterlogging near Patia Square, Bhubaneswar. "
+        "Water covers the road and several two-wheelers are struggling to pass. "
+        "A shopkeeper said the water level has been increasing for the last 30 minutes. "
+        "I noticed a fallen tree branch. I don't know whether drainage is blocked."
+    )
+    with TestClient(create_app(Settings(local_db=tmp_path / "fallback.db", live_alerts=False))) as client:
+        value = submit(client, text=report).json()
+        assert value["analysis_status"] == "local_fallback"
+        assert value["gemini_issue"] == "missing_key"
+        assert value["category"] == "flood"
+        assert value["location"] == "Patia Square, Bhubaneswar"
+        assert value["priority"] == "P1"
+        assert value["model"] is None
+        assert value["people_affected"] is None
+        assert "Area or nearby public landmark" not in value["missing"]
+        assert any("shopkeeper said" in item["excerpt"] for item in value["evidence"])
+        assert all(item["state"] == "USER_REPORTED" for item in value["evidence"])
+        assert all("drainage" not in item["excerpt"] for item in value["evidence"])
+        assert any("drainage" in item for item in value["missing"])
+        assert any("Avoid walking or driving" in item["text"] for item in value["checklist"])
 
 
 def test_feed_outage_misinformation_and_scenarios(client):
