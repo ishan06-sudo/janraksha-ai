@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+pydantic
+httpx
+google-genai
+google-cloud-firestore
+defusedxml
+pillow
+python-dotenv
+tzdata

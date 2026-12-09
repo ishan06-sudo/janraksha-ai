@@ -1,0 +1,10 @@
+{
+  "name": "JANRAKSHA AI",
+  "short_name": "JANRAKSHA",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f3f5ef",
+  "theme_color": "#103c35",
+  "icons": [{"src": "/mark.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]
+}
