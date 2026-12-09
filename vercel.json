@@ -1,0 +1,4 @@
+{
+  "framework": "fastapi",
+  "buildCommand": "cd frontend && npm ci && npm run build"
+}
