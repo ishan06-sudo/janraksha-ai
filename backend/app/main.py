@@ -1,5 +1,6 @@
 import json
 import logging
+import os 
 import re
 import secrets
 import time
@@ -55,6 +56,10 @@ def create_app(
     alert_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     cfg = settings or Settings.from_env()
+    public_deployment = (
+        cfg.production
+        or os.getenv("VERCEL_ENV") in ("production", "preview")
+    )
     repository: Store = store or (
         FirestoreStore(cfg.project, cfg.database) if cfg.store == "firestore" else SQLiteStore(cfg.local_db)
     )
@@ -77,8 +82,8 @@ def create_app(
 
     app = FastAPI(
         title="JANRAKSHA AI", version="0.1.0", lifespan=lifespan,
-        docs_url=None if cfg.production else "/api/docs", redoc_url=None,
-        openapi_url=None if cfg.production else "/api/openapi.json",
+        docs_url=None if public_deployment else "/api/docs", redoc_url=None,
+        openapi_url=None if public_deployment else "/api/openapi.json",
     )
 
     def error(request: Request, status: int, detail: str) -> JSONResponse:
@@ -117,7 +122,7 @@ def create_app(
                                         "img-src 'self' blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; "
                                         "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         })
-        if cfg.production:
+        if public_deployment:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         if request.url.path.startswith("/api/") or request.url.path == "/":
             response.headers["Cache-Control"] = "no-store"
@@ -147,7 +152,7 @@ def create_app(
             access = sessions.parse(cookie)
             assert access is not None
             response.set_cookie(COOKIE, cookie, max_age=SESSION_SECONDS, httponly=True,
-                                secure=cfg.production, samesite="strict")
+                                secure=public_deployment, samesite="strict")
         return {"csrf": access.csrf}
 
     @app.get("/api/v1/system/status")
