@@ -72,28 +72,100 @@ export const needNames: Record<string, string> = {
   transport: 'Transport coordination', other: 'Other assistance',
 }
 
-export function responseOptions(result: Result) {
+
+export function responseOptions(
+  result: Pick<Result, 'hazards' | 'needs'>
+) {
   const hazards = result.hazards ?? []
+
+  const priorityRank: Record<string, number> = {
+    P0: 0,
+    P1: 1,
+    P2: 2,
+    P3: 3,
+    UNKNOWN: 4,
+  }
+
   const groups = [
-    {id: 'medical', name: 'Emergency medical response', needs: ['medical'], categories: ['medical'],
-      detail: 'Describe symptoms and responsiveness to the 112 call handler.'},
-    {id: 'rescue', name: 'Fire and rescue', needs: ['rescue'], categories: ['fire', 'stranded', 'electrical', 'gas', 'chemical', 'infrastructure'],
-      detail: 'Give the person’s location and describe blocked access or electrical hazards.'},
-    {id: 'road', name: 'Police and road response', needs: ['transport'], categories: ['road'],
-      detail: 'Describe the road obstruction or crash from a safe place.'},
-    {id: 'relief', name: 'Local relief coordination', needs: ['shelter', 'food', 'water'], categories: ['relief'],
-      detail: 'After immediate threats, ask local authorities about available supplies or shelter.'},
+    {
+      id: 'medical',
+      name: 'Emergency medical response',
+      needs: ['medical'],
+      categories: ['medical'],
+      detail: 'Describe reported symptoms and responsiveness to the emergency call handler.',
+    },
+    {
+      id: 'rescue',
+      name: 'Fire and disaster rescue',
+      needs: ['rescue'],
+      categories: [
+        'fire', 'stranded', 'electrical',
+        'gas', 'chemical', 'infrastructure',
+      ],
+      detail: 'Report the location, affected people, hazards and blocked access to emergency responders.',
+    },
+    {
+      id: 'road',
+      name: 'Police and road response',
+      needs: ['transport'],
+      categories: ['road'],
+      detail: 'Describe road hazards and request appropriate transport coordination from a safe place.',
+    },
+    {
+      id: 'relief',
+      name: 'Local relief coordination',
+      needs: ['shelter', 'food', 'water'],
+      categories: ['relief'],
+      detail: 'After immediate threats are addressed, ask local authorities about safe supplies and shelter.',
+    },
   ]
+
   return groups.flatMap(group => {
-    const matches = hazards.filter(item => group.categories.includes(item.category)
-      || item.needs.some(need => group.needs.includes(need)))
-    return matches.length || result.needs.some(need => group.needs.includes(need))
-      ? [{...group, hazardIds: matches.map(item => item.id), hazards: matches.map(item => item.category),
-          matchedNeeds: result.needs.filter(need => group.needs.includes(need)),
-          url: group.id === 'relief' ? 'https://sachet.ndma.gov.in/' : 'https://www.mha.gov.in/emergency-response-support-system-erss'}]
-      : []
-  })
+    const matches = hazards.filter(item =>
+      group.categories.includes(item.category)
+      || item.needs.some(need => group.needs.includes(need))
+      || (
+        group.id === 'rescue'
+        && ['flood', 'severe_weather'].includes(item.category)
+        && ['P0', 'P1'].includes(item.priority)
+      )
+    )
+
+    const matchedNeeds = [...new Set([
+      ...result.needs,
+      ...matches.flatMap(item => item.needs),
+    ])].filter(need => group.needs.includes(need))
+
+    if (!matches.length && !matchedNeeds.length) {
+      return []
+    }
+
+    const rank = Math.min(
+      4,
+      ...matches.map(item =>
+        priorityRank[item.priority] ?? 4
+      )
+    )
+
+    return [{
+      ...group,
+      hazardIds: matches.map(item => item.id),
+      hazards: [...new Set(
+        matches.map(item => item.category)
+      )],
+      matchedNeeds,
+      rank,
+      url: group.id === 'relief'
+        ? 'https://sachet.ndma.gov.in/'
+        : 'https://www.mha.gov.in/emergency-response-support-system-erss',
+    }]
+  }).sort((a, b) =>
+    Number(a.id === 'relief')
+    - Number(b.id === 'relief')
+    || a.rank - b.rank
+  )
 }
+
 export const feedLabels: Record<string, string> = {
   unavailable: 'Source unavailable', disabled: 'Source disabled', stale: 'Stale data',
   available: 'Public feed checked', partial: 'Part of the public feed checked',
@@ -118,15 +190,47 @@ export function stamp(value: string): string {
   }).format(new Date(value)) + ' IST'
 }
 
-export async function api<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch('/api/v1' + path, { ...options, cache: 'no-store' })
+
+export async function api<T>(
+  path: string,
+  options?: RequestInit
+): Promise<T> {
+  const MAX_REQUEST_BYTES = 4_200_000
+
+  if (typeof options?.body === 'string') {
+    const requestSize = new TextEncoder().encode(options.body).length
+
+    if (requestSize > MAX_REQUEST_BYTES) {
+      throw new Error(
+        'The combined report is too large. Please use smaller attachments or remove one attachment and try again.'
+      )
+    }
+  }
+
+  const response = await fetch('/api/v1' + path, {
+    ...options,
+    cache: 'no-store',
+  })
+
+  if (response.status === 413) {
+    throw new Error(
+      'The upload exceeds the server limit. Please reduce the attachment size and try again.'
+    )
+  }
+
   if (!response.ok) {
     const details = await response.json().catch(() => null)
-    throw new Error(details?.error?.message || 'The request could not be completed. Try again.')
+    throw new Error(
+      details?.error?.message ||
+      'The request could not be completed. Try again.'
+    )
   }
+
   if (response.status === 204) return undefined as T
+
   return response.json() as Promise<T>
 }
+
 
 export async function mutation<T>(path: string, options: RequestInit): Promise<T> {
   const session = await api<{csrf: string}>('/session', {signal: options.signal})
