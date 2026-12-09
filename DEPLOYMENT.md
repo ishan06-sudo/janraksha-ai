@@ -1,6 +1,6 @@
 # Cloud Run deployment
 
-**State** · Deployment approved for project `janraksha-ai`. The local Gemini check passed. Google Cloud sign-in, credits, Secret Manager values, Firestore and the deployed Gemini and NDMA smoke checks are pending. No Cloud Run URL or deployed revision has been recorded.
+**State** · Deployment approved for project `janraksha-ai` after credit and access verification. The local Gemini check passed. The signed-in Cloud Console confirmed the project exists and has no linked billing account. Link the organizer-funded billing account from the [project billing page](https://console.cloud.google.com/billing/linkedaccount?project=janraksha-ai), then verify the credits. Secret Manager, Firestore and the deployed Gemini and NDMA checks remain pending.
 
 ## Check the intended project
 

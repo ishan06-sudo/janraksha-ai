@@ -4,6 +4,6 @@
 
 **Implemented** · Citizen text/media intake, private sessions, Gemini SDK integration, deterministic priority and sourced guidance, NDMA CAP adapter and outage support, Evidence Passport, contradiction and forwarded-message flows, redacted sharing, static offline page, and five synthetic scenarios with an in-browser operations simulation.
 
-**External gates** · Deployment is authorized for Google Cloud project `janraksha-ai`. The project dashboard redirected to Google sign-in. Account authentication, credit verification, private Secret Manager entries, live CAP retrieval, Firestore and Cloud Run verification, and confirmation of the exact event's tooling rules are pending. Public GitHub access and manual submission remain separate. The SACHET feed is public and requires no API key. The local server reported an outbound connection failure reaching SACHET.
+**External gates** · The signed-in Cloud Console confirmed project `janraksha-ai` exists and has no linked billing account. The project needs an organizer-funded billing account and credit verification before deployment. Secret Manager, Firestore, live CAP retrieval and verification of the deployed revision remain pending. Public GitHub access and manual submission remain separate. The public SACHET feed requires no API key. Local requests either timed out or returned HTML instead of the expected feed.
 
 See [TEST_REPORT](TEST_REPORT.md) for verification evidence, [REQUIREMENTS](REQUIREMENTS.md) for deferrals and [HANDOFF](HANDOFF.md) for transfer.

@@ -15,10 +15,10 @@ Local runs used Windows PowerShell, Python 3.14.4, Node 26.14.0 and installed Ch
 | Python dependency advisories | PASS | `python -m pip_audit --disable-pip --no-deps -r backend/requirements.lock` returned no known vulnerabilities |
 | npm advisory audit | BLOCKED | Registry advisory DNS resolution failed on two attempts. The alternate OSV npm advisory request also failed to connect |
 | Real Gemini | PASS | The private key passed model lookup. Live Gemini 3.5 Flash-Lite processed the Patia Square report through the local HTTP API and returned Flooding, the reported landmark, urgent assistance, five user-reported claims and three guidance entries. The schema version is now assigned by the server |
-| Real NDMA feed | BLOCKED | NDMA publishes a public RSS/CAP feed without an application key. Direct Windows connections timed out during diagnostics. Local CAP fixtures covered current and partial samples, ETags, update/cancellation, expiry, and Patia's district matching |
-| Authorized Firestore and Cloud Run | BLOCKED | Project `janraksha-ai` was supplied and authorized. The project dashboard requires Google sign-in. There is no local Docker CLI |
+| Real NDMA feed | BLOCKED | NDMA publishes a public RSS/CAP feed without an application key. Direct Windows requests timed out or received HTML instead of the expected XML. Local CAP fixtures covered current and partial samples, ETags, update/cancellation, expiry, and Patia's district matching |
+| Authorized Firestore and Cloud Run | BLOCKED | The signed-in Cloud Console confirmed that project `janraksha-ai` has no linked billing account. Cloud credit verification, provisioning and a deployed revision are pending |
 | Public GitHub and submission | BLOCKED | No remote configured. Submission is manual |
-| Local source and secret-pattern scan | PASS | `git diff --cached --check` and `python scripts/check_repo.py`. Working source is under 0.31 MB, with no matched credential patterns in working files, staged blobs or available history |
+| Local source and secret-pattern scan | PASS | `git diff --cached --check` and `python scripts/check_repo.py`. Working source is about 0.32 MB, with no matched credential patterns in working files, staged blobs or available history |
 | Local fixture timing | PASS | 90 successful localhost requests to the flood demo across 1, 5 and 10 workers, 30 per group. Observed p50 was 15.4, 7.9 and 20.8 ms, with p95 of 27.7, 29.8 and 27.6 ms, respectively. This endpoint uses static fixtures |
 | Independent safety audit and live load | NOT RUN | A production deployment, emulator, expert safety review and live workload test are pending |
 
