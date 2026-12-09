@@ -56,7 +56,13 @@ APPROX = re.compile(
     r"|\b\d{1,5}\s*(?:–|-|to)\s*\d{1,5}\s+(?:people|persons|occupants|residents|children|adults|passengers)\b",
     re.I,
 )
-
+FLOOD_ENTRY = re.compile(
+    r"^\s*(?:the\s+)?(?:water|floodwater)\s+"
+    r"(?:has\s+)?entered\s+"
+    r"(?:(?:the|our|a|an)\s+)?"
+    r"(?:ground floor|basement|building|house|home|apartment|room)\b",
+    re.I,
+)
 PATTERNS: dict[Category, tuple[str, re.Pattern[str], re.Pattern[str], list[Need]]] = {
     category: (category.replace("_", " "), re.compile(hazard, re.I), re.compile(escalation, re.I), [])
     for category, hazard, escalation in CONTEXT
@@ -117,6 +123,8 @@ def assistance(text: str) -> list[Need]:
 
 
 def matches_category(text: str, category: Category) -> bool:
+    if category == "flood" and FLOOD_ENTRY.search(text):
+        return True
     return category in PATTERNS and bool(PATTERNS[category][1].search(NEGATED.sub(" ", DENIED.sub(" ", text))))
 
 
@@ -148,7 +156,16 @@ def detect(evidence: list[Evidence], primary: Category, active: bool) -> list[Ha
             rationale = "The report places electrical equipment near water or describes active arcing."
         exposure = combined
         if category == "flood" and not urgent:
-            rising = bool(WATER_TREND.search(combined))
+            rising = bool(WATER_TREND.search(combined)) or any(
+                FLOOD_ENTRY.search(clause)
+                and re.search(
+                    r"\band\s+(?:is\s+)?(?:rising|increasing)\b",
+                    clause,
+                    re.I,
+                )
+                for item in hits
+                for clause in current_clauses(item.excerpt)
+            )
             exposed = [item for item in grounded if EXPOSURE.search(item.excerpt) and (
                 item in hits or re.search(r"\b(?:water|flood\w*|road|stairwell)\b", item.excerpt, re.I)
             )]
@@ -191,7 +208,18 @@ def detect(evidence: list[Evidence], primary: Category, active: bool) -> list[Ha
 
 
 def detect_intent(text: str, proposed: Intent | None) -> Intent | None:
-    ask = " ".join(part for part in incident_clauses(text) if ASK.search(part))
+    ask = " ".join(
+    part
+    for part in incident_clauses(text)
+    if ASK.search(part)
+    or re.search(
+        r"^\s*(?:we are|we're|i am|i'm)\s+"
+        r"(?:confused|unsure|not sure)\s+"
+        r"(?:about\s+)?whether\b",
+        part,
+        re.I,
+    )
+)
     if not ask:
         return None
     patterns: tuple[tuple[Intent, str], ...] = (
