@@ -64,10 +64,16 @@ export function EvidenceGraph({result}: {result: Result}) {
     if (!panel || !canvas) return
     function paint() {
       if (!panel || !canvas || !panel.clientWidth) return
-      canvas.width = panel.clientWidth
-      canvas.height = panel.clientHeight
+      const pixelRatio = Math.min(window.devicePixelRatio || 1, 2)
+
+      canvas.width = Math.round(panel.clientWidth * pixelRatio)
+      canvas.height = Math.round(panel.clientHeight * pixelRatio)
+
       const context = canvas.getContext('2d')
       if (!context) return
+
+context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
+context.clearRect(0, 0, panel.clientWidth, panel.clientHeight)
       const origin = panel.getBoundingClientRect()
       const boxes = new Map(Array.from(panel.querySelectorAll<HTMLElement>('[data-evidence-node]'),
         element => [element.dataset.evidenceNode, element.getBoundingClientRect()]))
@@ -99,6 +105,20 @@ export function EvidenceGraph({result}: {result: Result}) {
 
   return <details open className="evidence intelligence">
     <summary>Evidence Intelligence Graph</summary>
+
+    <p className="graph-intro">
+      Explore how reported evidence connects to detected
+      hazards, safety actions and emergency resources.
+      Select any node to inspect its supporting details.
+      Connections do not independently confirm a claim.
+    </p>
+
+    <div className="graph-stats">
+      <span>{evidenceNodes.length} evidence items</span>
+      <span>{hazards.length} hazards</span>
+      <span>{actionNodes.length} safety actions</span>
+      <span>{resources.length} resource options</span>
+    </div>
     <div className="actions graph-controls">
       <label>Filter by hazard <select value={filter} onChange={event => {setFilter(event.target.value); select('')}}>
         <option value="all">All hazards</option>
@@ -121,7 +141,10 @@ export function EvidenceGraph({result}: {result: Result}) {
     {detail && <div className="evidence-details" aria-live="polite">
       <strong>{detail.title}</strong><p className="graph-detail">{detail.detail}</p>
       {detail.url && <a href={detail.url}>Open attributed source</a>}
-      {related.length > 0 && <strong>Connected evidence and decisions</strong>}
+      {related.length > 0
+  ? <strong>Connected evidence and decisions ({related.length})</strong>
+  : <p>No direct connections are visible for this item
+      under the current filter.</p>}
       {related.map(item => <div key={item.id}><button type="button" className="text-button" onClick={() => select(item.id)}>{item.title}</button>
         {item.id.startsWith('action-') && <p>{item.detail}</p>}</div>)}
     </div>}
