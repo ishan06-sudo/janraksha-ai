@@ -107,7 +107,14 @@ def next_question(
     hazards: list[Hazard] | None = None, intent: Intent | None = None, evidence: list[Evidence] | None = None,
 ) -> FollowUp | None:
     addressed = {answer.question for answer in answers}
-    supported = " ".join(item.excerpt for item in evidence or [] if item.state == "USER_REPORTED")
+    supported = "\n".join(
+    clause
+    for item in evidence or []
+    if item.state == "USER_REPORTED"
+    and item.kind not in ("opinion", "instruction", "area_warning")
+    for clause in current_clauses(item.excerpt)
+    if evidence_role(clause) == "observation"
+    )
     options = ["Yes", "No", "Not sure", "Skip"]
     kinds = {item.category for item in hazards or []}
     if "breathing" not in addressed and "medical" in kinds and urgency in ("P0", "P1") and not re.search(
@@ -126,7 +133,7 @@ def next_question(
         r"|\b(?:exits?|route|stairs?|stairwell)\b.*\b(?:blocked|clear|flooded|filled with smoke)\b",
         supported, re.I,
     ):
-        return FollowUp(id="escape_obstructed", prompt="Is the route blocked by a hazard you have already noticed?", options=options)
+        return FollowUp(id="escape_obstructed", prompt="From what you already know, is your escape route blocked? Do not investigate unsafe areas.", options=options)
     if not (addressed & {"danger", "breathing", "electrical_contact", "escape_obstructed"}) and not danger_known and urgency in ("P0", "P1", "UNKNOWN"):
         prompt = (
             "Is anyone trapped, overcome by smoke or unable to get out safely?"
