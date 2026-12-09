@@ -94,8 +94,10 @@ class Gemini:
         except errors.APIError as exc:
             # Google can send API_KEY_INVALID with HTTP 400. Never expose the
             # provider body or request, which may contain private report data.
-            details = exc.details or {}
-            error = details.get("error")
+            details = exc.details
+            if not isinstance(details, dict):
+                details = {}
+            error = details.get("error", details)
             entries = error.get("details", []) if isinstance(error, dict) else []
             flags = [entry.get("reason") for entry in entries if isinstance(entry, dict)] if isinstance(entries, list) else []
             if exc.code in (401, 403) or "API_KEY_INVALID" in flags:

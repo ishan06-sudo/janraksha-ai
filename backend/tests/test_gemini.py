@@ -79,3 +79,43 @@ def test_gemini_http_errors_surface_safe_reason(monkeypatch, caplog, code, flag,
     assert "private provider details" not in str(caught.value)
     assert f"provider_http_status={code}" in caplog.text
     assert "private provider details" not in caplog.text
+
+
+@pytest.mark.parametrize(("code", "details", "expected"), [
+    (503, ["unexpected", "response"], "upstream"),
+    (503, None, "upstream"),
+    (503, "invalid provider response", "upstream"),
+    (400, {"details": [{"reason": "API_KEY_INVALID"}]}, "credentials"),
+    (401, {}, "credentials"),
+    (403, {}, "credentials"),
+    (429, {}, "quota"),
+])
+def test_unexpected_gemini_error_formats(
+    monkeypatch, code, details, expected
+):
+    async def generate(**request):
+        exc = errors.APIError(code, {"error": {}})
+        exc.details = details
+        raise exc
+
+    client = SimpleNamespace(
+        aio=SimpleNamespace(
+            models=SimpleNamespace(generate_content=generate)
+        )
+    )
+
+    monkeypatch.setattr(
+        "backend.app.gemini.genai.Client",
+        lambda **_: client
+    )
+
+    with pytest.raises(ExtractionUnavailable) as caught:
+        asyncio.run(
+            Gemini("testing", "test-model").extract(
+                Submission(text="Test report", consent=True),
+                None,
+                None
+            )
+        )
+
+    assert caught.value.reason == expected
