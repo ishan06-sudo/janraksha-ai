@@ -129,9 +129,24 @@ export function ResultView({result, outage, onEdit, onDelete, onAnswer, onUpdate
         <strong>{item.name}</strong>
         {item.hazards.length > 0 && <small>{item.hazards.map(category => categories[category]).join(' · ')}</small>}
         {item.matchedNeeds.length > 0 && <small>{item.matchedNeeds.map(need => needNames[need] ?? need).join(' · ')}</small>}
-        <p>{item.detail}</p><a href={item.url}>Official information</a>
+        <p>{item.detail}</p>
+
+{item.id !== 'relief' && (
+  <small>Emergency contact in India: 112</small>
+)}
+
+<a href={item.url}
+   target="_blank"
+   rel="noopener noreferrer">
+  Official information <ExternalLink size={14} />
+</a>
       </div>)}</div>
-      <small>Local availability and safe routes are unverified.</small>
+      <small>
+  Recommendations are based on reported hazards.
+  No emergency service has been dispatched by this
+  application. Local availability, response times
+  and safe routes are unverified.
+</small>
     </section>}
     {next && onAnswer && !synthetic && <section className="result-section"><h3>One detail that may help</h3>
       <p>{next.prompt} Answer only with what you already know.</p>
