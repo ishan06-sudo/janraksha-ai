@@ -289,3 +289,40 @@
     .packet-actions{display:none}
   }
 }
+.graph-network canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.graph-intro {
+  font-size: 0.85rem;
+  color: var(--dim);
+  line-height: 1.6;
+  margin: 8px 0 12px;
+}
+
+.graph-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.graph-stats span {
+  padding: 6px 10px;
+  border: 1px solid #dbe2da;
+  border-radius: 6px;
+  background: #eef4ef;
+  color: #285142;
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.graph-node:focus-visible {
+  outline: 3px solid #16745e;
+  outline-offset: 2px;
+}
+
+.graph-node[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px #267260;
+}
