@@ -12,9 +12,10 @@ from starlette.concurrency import run_in_threadpool
 
 from .alerts import Sachet
 from .config import Settings
-from .decision import analyze, apply_answer
+from .decision import add_event, analyze, apply_answer, merge_update
 from .fallback import local_extract
 from .gemini import AIProvider, ExtractionUnavailable
+from .hazards import matches_category
 from .media import InvalidMedia, normalize_audio, normalize_image
 from .models import Answer, Extraction, Feed, GeminiIssue, Result, Submission
 from .safety import assess_context
@@ -83,7 +84,7 @@ class Workflow:
 
     async def submit(
         self, access: Access, operation: str, mode: Literal["incident", "forward"], report: Submission,
-        identifier: str | None = None, expected_version: int | None = None, retry: bool = False,
+        identifier: str | None = None, expected_version: int | None = None, retry: bool = False, additional: bool = False,
     ) -> Result:
         if not (report.image or report.audio or any(char.isalnum() for char in report.text)):
             raise HTTPException(422, "Describe what happened or attach an image or a voice recording.")
@@ -98,7 +99,7 @@ class Workflow:
         identifier = identifier or self.sessions.digest("incident", f"{access.owner}:{operation}")[:32]
         incident_key = "incident-" + identifier
         op = self.sessions.digest("operation", f"{access.owner}:{operation}")
-        fingerprint = self.sessions.digest("payload", mode + ":" + report.model_dump_json())
+        fingerprint = self.sessions.digest("payload", mode + (":update:" if additional else ":") + report.model_dump_json())
 
         def check(record: Record | None) -> Result | None:
             if record and record["owner"] != access.owner:
@@ -154,7 +155,9 @@ class Workflow:
             assessed = assess_context(report.text)
             category = assessed[0] if assessed and assessed[1] == "P0" else context.incident_category if context else "unknown"
             applicable = mode == "forward" or bool(
-                category in ("flood", "severe_weather") and (report.location or (context and context.reported_location)),
+                (category in ("flood", "severe_weather") or any(
+                    matches_category(report.text, item) for item in ("flood", "severe_weather")
+                )) and (report.location or (context and context.reported_location)),
             )
             feed = await self.alerts.get() if applicable else Feed(state="not_applicable", checked_at=None, alerts=[])
 
@@ -164,6 +167,9 @@ class Workflow:
                 previous.created_at if previous else created, mode, report, extraction,
                 self.ai.model if self.ai else None, feed, gemini_issue=gemini_issue,
             )
+            if additional and previous:
+                result = merge_update(previous, result)
+            result = add_event(result, previous, "Additional evidence" if additional else "Correction" if previous else "Initial report")
 
             def finish(current: Record | None) -> tuple[Record, Result]:
                 if not current or current.get("worker") != lease_id:
@@ -200,7 +206,7 @@ class Workflow:
             question = current.next_question
             if not question or question.id != answer.question:
                 raise HTTPException(422, "That clarification is no longer needed.")
-            if question.id == "danger" and answer.answer not in question.options:
+            if question.id != "location" and answer.answer not in question.options:
                 raise HTTPException(422, "Choose one of the provided answers.")
             revised = apply_answer(current, answer)
             record["history"] = (record["history"] + [record["result"]])[-2:]

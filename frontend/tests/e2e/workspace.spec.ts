@@ -38,9 +38,9 @@ test('smoke guidance and versioned answers are reachable without provider access
   await page.getByRole('checkbox', {name: 'I agree to send this input to Gemini for analysis.'}).check()
   await page.getByRole('button', {name: 'Analyze report'}).click()
   await expect(page.getByRole('heading', {name: 'Critical severity'})).toBeVisible()
-  await expect(page.getByText('Use the stairs', {exact: false})).toBeVisible()
+  await expect(page.locator('.immediate-actions').getByText('Use the stairs', {exact: false})).toBeVisible()
   await expect(page.getByText('External warning check not applicable.', {exact: false})).toBeVisible()
-  await page.getByText('Evidence Intelligence Graph', {exact: true}).click()
+  await expect(page.getByText('Evidence Intelligence Graph', {exact: true})).toBeVisible()
   await page.getByRole('button', {name: /^resource /i}).click()
   await expect(page.locator('.intelligence')).toContainText('Avoid the lift')
   await page.getByRole('button', {name: 'Not sure', exact: true}).click()
@@ -55,6 +55,36 @@ test('brand and navigation fit at common viewport widths', async ({page}) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     await expect(page.getByRole('link', {name: 'JANRAKSHA AI', exact: true})).toBeVisible()
   }
+})
+
+test('mixed hazards, graph filtering and an additional report use the same private timeline', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844})
+  await page.goto('/')
+  await page.getByRole('textbox', {name: 'What happened?'}).fill(
+    'Water is rising through the flooded stairwell. Dense smoke is filling the corridor. A socket is sparking. Around 12 people are here. Should we take the stairs?',
+  )
+  await page.getByRole('combobox', {name: 'Report language'}).selectOption('English')
+  await page.getByRole('checkbox', {name: 'I agree to send this input to Gemini for analysis.'}).check()
+  await page.getByRole('button', {name: 'Analyze report'}).click()
+  await expect(page.getByRole('heading', {name: 'Critical severity'})).toBeVisible()
+  await expect(page.locator('.hazard-grid')).toContainText('Electrical hazard')
+  await expect(page.locator('.direct-answer')).toContainText('cannot establish a safe way out')
+  await expect(page.locator('.facts')).toContainText('Around 12 people')
+  await expect(page.locator('.facts')).toContainText('English')
+  await page.getByLabel('Filter by hazard').selectOption('hazard-flood')
+  await expect(page.locator('.graph-network')).toContainText('Flooding')
+  await expect(page.locator('.graph-network')).not.toContainText('Electrical hazard')
+  await page.getByRole('button', {name: 'Fit view'}).click()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.getByRole('button', {name: 'Add incident update'}).click()
+  await expect(page.getByRole('textbox', {name: 'What happened?'})).toHaveValue('')
+  await page.getByRole('textbox', {name: 'What happened?'}).fill('A neighbour needs drinking water.')
+  await page.getByRole('checkbox', {name: 'I agree to send this input to Gemini for analysis.'}).check()
+  await page.getByRole('button', {name: 'Save update'}).click()
+  await expect(page.locator('.incident-timeline')).toContainText('Version 2 · Additional evidence')
+  await expect(page.getByRole('heading', {name: 'Critical severity'})).toBeVisible()
+  await page.reload()
+  await expect(page.locator('.hazard-grid')).toContainText('Relief needs')
 })
 
 test('text and attachments can be cleared independently or together', async ({page}) => {

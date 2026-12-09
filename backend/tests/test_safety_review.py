@@ -69,6 +69,70 @@ def test_first_question_skips_an_already_reported_trapped_person(client):
     assert first["next_question"]["id"] == "location"
 
 
+def test_multi_hazard_plan_preserves_uncertainty_and_resolves_conflicting_routes():
+    text = (
+        "Water is rising through the flooded stairwell. Dense smoke is filling the corridor. "
+        "An electrical outlet is sparking. A child has difficulty breathing. "
+        "Around 12 people are here and we need drinking water. Should we take the stairs?"
+    )
+    result = analyze("mixed", 1, datetime.now(UTC), "incident", Submission(text=text, consent=True),
+                     None, None, Feed(state="unavailable", issue="format", checked_at=None, alerts=[]))
+    severities = {hazard.category: hazard.priority for hazard in result.hazards}
+    assert severities == {"flood": "P1", "fire": "P0", "electrical": "P0", "medical": "P0", "relief": "P3"}
+    assert result.priority == "P0"
+    assert result.people_affected is None
+    assert result.people_count_basis == "Around 12 people"
+    assert result.answer_now and "cannot establish a safe way out" in result.answer_now
+    assert result.next_question and result.next_question.id == "breathing"
+    assert result.checklist[0].action_id == "contact-112"
+    assert all("Use the stairs" not in item.text for item in result.checklist)
+    assert {"immediate", "avoid", "communicate", "secondary"} <= {item.group for item in result.checklist}
+    evidence_ids = {item.evidence_id for item in result.evidence}
+    assert all(hazard.evidence_ids and set(hazard.evidence_ids) <= evidence_ids for hazard in result.hazards)
+    assert all(set(item.evidence_ids) <= evidence_ids for item in result.checklist)
+
+
+def test_historical_and_hypothetical_mentions_do_not_escalate_other_hazards():
+    text = "Last year dense smoke filled the hall. There is waterlogging outside. What if someone is trapped?"
+    result = analyze("context", 1, datetime.now(UTC), "incident", Submission(text=text, consent=True),
+                     None, None, Feed(state="not_applicable", checked_at=None, alerts=[]))
+    assert {item.category for item in result.hazards} == {"flood"}
+    assert result.priority == "P2"
+
+
+def test_append_update_joins_evidence_without_lowering_severity(client):
+    initial = submit(client, "Dense smoke is filling the hall.", location="Training Block").json()
+    route = f'/api/v1/incidents/{initial["id"]}'
+    body = {"text": "Floodwater has covered the doorway. A neighbour needs drinking water.", "consent": True}
+    auth = headers(client, version=1)
+    response = client.post(route + "/updates", json=body, headers=auth)
+    assert response.status_code == 200
+    updated = response.json()
+    assert updated["version"] == 2
+    assert updated["location"] == "Training Block"
+    assert updated["priority"] == "P0"
+    assert {"fire", "flood", "relief"} <= {hazard["category"] for hazard in updated["hazards"]}
+    assert len({item["evidence_id"] for item in updated["evidence"]}) == len(updated["evidence"])
+    assert [item["kind"] for item in updated["timeline"]] == ["Initial report", "Additional evidence"]
+    assert client.post(route + "/updates", json=body, headers=auth).json() == updated
+    assert client.post(route + "/updates", json=body, headers=headers(client, version=1)).status_code == 409
+    assert client.get(route).json() == updated
+
+
+def test_obstructed_route_answer_changes_the_action_plan(client):
+    value = submit(client, "Dense smoke is filling the hall. Should we leave?").json()
+    assert value["next_question"]["id"] == "escape_obstructed"
+    assert any("Use the stairs" in action["text"] for action in value["checklist"])
+    response = client.post(
+        f'/api/v1/incidents/{value["id"]}/answers', headers=headers(client, version=1),
+        json={"question": "escape_obstructed", "answer": "Yes"},
+    ).json()
+    assert response["priority"] == "P0"
+    assert "cannot establish a safe way out" in response["answer_now"]
+    assert all("Use the stairs" not in action["text"] for action in response["checklist"])
+    assert response["timeline"][-1]["kind"] == "Clarification"
+
+
 @pytest.mark.parametrize("kind", ["image", "audio"])
 def test_supported_attachment_can_submit_without_text(client, kind):
     data = io.BytesIO()

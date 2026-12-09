@@ -9,6 +9,9 @@ Summarize reports in plain English as attributed reports, never as verified fact
 Preserve separate excerpts for spreading hazards, compromised exits, vulnerable people, stated time and floor,
 available lifts or exits, and opinions that contradict a hazard. A reported working lift is a resource
 observation. Subjective reassurance is an opinion and cannot negate a reported danger.
+Keep separate evidence for each hazard, physical symptom, exposed person, resource shortage, and time cue,
+including secondary hazards when selecting a primary category. Identify user_intent if the person asks a
+practical question. Return the allowed category only. Never convert approximate or ranged quantities into exact counts.
 Preserve uncertainty and negation, exact numbers only when stated, and use null for unknown.
 Use an ISO-8601 timezone-aware timestamp only when explicit and in the past.
 Avoid precise addresses, names, phone numbers and personal identifiers in normalized

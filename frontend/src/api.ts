@@ -12,7 +12,14 @@ export type Evidence = {
   official_alert: Alert | null
   evidence_id?: string | null; kind?: string | null
 }
-export type Guidance = {text: string; source: string; url: string}
+export type Guidance = {text: string; source: string; url: string; action_id?: string
+  group?: 'immediate' | 'when_safe' | 'avoid' | 'communicate' | 'secondary'
+  hazard_ids?: string[]; evidence_ids?: string[]; conditions?: string | null}
+export type Hazard = {
+  id: string; category: Category; subtype: string; priority: string; status: string
+  evidence_ids: string[]; exposure: string[]; escalations: string[]; uncertainty: string; needs: string[]
+}
+export type Event = {version: number; timestamp: string; kind: string; priority: string; hazards: Category[]; verification: string}
 export type Result = {
   id: string; mode: 'incident' | 'forward' | 'simulation'; state: string; version: number
   created_at: string; analysis_status: string; model: string | null; category: Category; summary: string
@@ -22,13 +29,16 @@ export type Result = {
   missing: string[]; questions: string[]; observations: string[]; policy_version: string
   checklist: Guidance[]; feed_state: string; feed_checked_at?: string | null
   warnings: Alert[]
-  next_question?: {id: 'danger' | 'location'; prompt: string; options: string[]} | null
+  next_question?: {id: string; prompt: string; options: string[]} | null
   answers?: {question: string; answer: string}[]
+  hazards?: Hazard[]; answer_now?: string | null; people_count_basis?: string | null; timeline?: Event[]
+  feed_issue?: string | null
 }
 export type Packet = {
   label: string; incident_id: string; category: Category; priority: string; timestamp: string
   evidence_counts: Record<string, number>; guidance: string[]; official_links: string[]; note: string
   risk_basis?: string; missing_count?: number; verification?: string
+  hazards?: Category[]
 }
 export type Status = {
   gemini: string; feed: string; model: string | null; official_source: string; source_url: string
@@ -52,6 +62,36 @@ export const priorityLabels: Record<string, string> = {
 }
 export const severityLabels: Record<string, string> = {
   P0: 'Critical', P1: 'High', P2: 'Moderate', P3: 'Low', UNKNOWN: 'Unknown',
+}
+export const languageNames: Record<string, string> = {
+  en: 'English', hi: 'Hindi', or: 'Odia', od: 'Odia', bn: 'Bengali',
+  'en-in': 'English', 'hi-in': 'Hindi', 'or-in': 'Odia', 'bn-in': 'Bengali',
+}
+export const needNames: Record<string, string> = {
+  medical: 'Medical care', rescue: 'Rescue support', shelter: 'Shelter', food: 'Food', water: 'Drinking water',
+  transport: 'Transport coordination', other: 'Other assistance',
+}
+
+export function responseOptions(result: Result) {
+  const hazards = result.hazards ?? []
+  const groups = [
+    {id: 'medical', name: 'Emergency medical response', needs: ['medical'], categories: ['medical'],
+      detail: 'Describe symptoms and responsiveness to the 112 call handler.'},
+    {id: 'rescue', name: 'Fire and rescue', needs: ['rescue'], categories: ['fire', 'stranded', 'electrical', 'gas', 'chemical', 'infrastructure'],
+      detail: 'Give the person’s location and describe blocked access or electrical hazards.'},
+    {id: 'road', name: 'Police and road response', needs: ['transport'], categories: ['road'],
+      detail: 'Describe the road obstruction or crash from a safe place.'},
+    {id: 'relief', name: 'Local relief coordination', needs: ['shelter', 'food', 'water'], categories: ['relief'],
+      detail: 'After immediate threats, ask local authorities about available supplies or shelter.'},
+  ]
+  return groups.flatMap(group => {
+    const matches = hazards.filter(item => group.categories.includes(item.category)
+      || item.needs.some(need => group.needs.includes(need)))
+    return matches.length || result.needs.some(need => group.needs.includes(need))
+      ? [{...group, hazardIds: matches.map(item => item.id), hazards: matches.map(item => item.category),
+          url: group.id === 'relief' ? 'https://sachet.ndma.gov.in/' : 'https://www.mha.gov.in/emergency-response-support-system-erss'}]
+      : []
+  })
 }
 export const feedLabels: Record<string, string> = {
   unavailable: 'Source unavailable', disabled: 'Source disabled', stale: 'Stale data',
@@ -117,6 +157,7 @@ export function packetText(packet: Packet): string {
     packet.label, 'Report ' + packet.incident_id, categories[packet.category],
     'Reported urgency · ' + (priorityLabels[packet.priority] ?? packet.priority), stamp(packet.timestamp),
     ...(packet.risk_basis ? ['Assessment · ' + packet.risk_basis] : []),
+    ...(packet.hazards?.length ? ['Hazards · ' + packet.hazards.map(hazard => categories[hazard]).join(' · ')] : []),
     ...(packet.verification ? ['Verification · ' + (feedLabels[packet.verification] ?? packet.verification)] : []),
     ...(packet.missing_count === undefined ? [] : ['Missing details · ' + packet.missing_count]),
     ...Object.entries(packet.evidence_counts).map(([state, count]) => (states[state] ?? state) + ' · ' + count),

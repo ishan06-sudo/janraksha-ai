@@ -96,11 +96,14 @@ export function App() {
   const [channel, setChannel] = useState<'text' | 'photo' | 'voice'>('text')
   const [image, setImage] = useState<File | null>(null)
   const [audio, setAudio] = useState<File | null>(null)
+  const [imagePreview, setImagePreview] = useState('')
+  const [audioPreview, setAudioPreview] = useState('')
   const [consent, setConsent] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<Result | null>(null)
   const [edit, setEdit] = useState<Result | null>(null)
+  const [adding, setAdding] = useState(false)
   const [demo, setDemo] = useState('')
   const [outage, setOutage] = useState(false)
   const cachedResult = useRef<Result | null>(null)
@@ -142,8 +145,26 @@ export function App() {
     if (result) resultRegion.current?.focus()
   }, [result])
 
-  function beginEdit(value: Result) {
+  useEffect(() => {
+    if (!image) { setImagePreview(''); return }
+    const url = URL.createObjectURL(image)
+    setImagePreview(url)
+    return () => URL.revokeObjectURL(url)
+  }, [image])
+
+  useEffect(() => {
+    if (!audio) { setAudioPreview(''); return }
+    const url = URL.createObjectURL(audio)
+    setAudioPreview(url)
+    return () => URL.revokeObjectURL(url)
+  }, [audio])
+
+  function beginEdit(value: Result, additional = false) {
     setEdit(value)
+    setAdding(additional)
+    if (additional) {
+      setText(''); setImage(null); setAudio(null); setLocationHint(''); setChannel('text')
+    }
     setResult(null)
     setDemo('')
     setConsent(false)
@@ -156,6 +177,7 @@ export function App() {
     cachedResult.current = value
     setResult(value)
     setEdit(null)
+    setAdding(false)
     setDemo('')
     location.hash = 'incident/' + value.id
   }
@@ -192,11 +214,11 @@ export function App() {
         audio: audio ? await attachment(audio) : null,
       })
       const mode = page === 'verify' ? 'forward' : 'incident'
-      const fingerprint = JSON.stringify([mode, edit?.id, edit?.version, body])
+      const fingerprint = JSON.stringify([mode, edit?.id, edit?.version, adding, body])
       if (fingerprint !== operation.current.fingerprint) {
         operation.current = {fingerprint, key: crypto.randomUUID()}
       }
-      const path = edit ? '/incidents/' + edit.id + (edit.state === 'NEEDS_RETRY' ? '/retry' : '/clarifications')
+      const path = edit ? '/incidents/' + edit.id + (adding ? '/updates' : edit.state === 'NEEDS_RETRY' ? '/retry' : '/clarifications')
         : mode === 'forward' ? '/misinformation/check' : '/incidents/analyze'
       const headers: Record<string, string> = {'Content-Type': 'application/json', 'Idempotency-Key': operation.current.key}
       if (edit) headers['If-Match'] = String(edit.version)
@@ -280,7 +302,7 @@ export function App() {
         <a className="header-call" href="tel:112"><Phone size={15} /><span>Emergency 112</span></a>
       </div>
     </header>
-    <main id="main-content" tabIndex={-1} className={'workspace ' + (page === 'operations' ? 'workspace-ops' : '')}>
+    <main id="main-content" tabIndex={-1} className={'workspace ' + (page === 'operations' ? 'workspace-ops' : page === 'incident' ? 'workspace-incident' : '')}>
       <section className="hero">
         <div>
           <div className="eyebrow"><span></span>{page === 'operations' ? 'Synthetic exercise' : 'Emergency intelligence · India'}</div>
@@ -296,8 +318,9 @@ export function App() {
         <section className="card report-card">
           <div className="card-heading">
             <span className="section-icon">{forward ? <ShieldCheck size={23} /> : <MessageSquareText size={23} />}</span>
-            <div><h2>{edit ? 'Update your report' : forward ? 'Check a forwarded message' : 'Create an incident report'}</h2>
-              <p>{edit ? 'Enter the complete corrected report or resupply the original input.' : 'Start with text and add supporting details if available.'}</p></div>
+            <div><h2>{adding ? 'Add incident update' : edit ? 'Update your report' : forward ? 'Check a forwarded message' : 'Create an incident report'}</h2>
+              <p>{adding ? 'Describe what changed or add new evidence. Previous evidence stays on the report.'
+                : edit ? 'Enter the complete corrected report or resupply the original input.' : 'Start with text and add supporting details if available.'}</p></div>
           </div>
           <form onSubmit={submit}>
             <fieldset disabled={busy}>
@@ -326,6 +349,8 @@ export function App() {
                 {image && <button type="button" onClick={() => setImage(null)} className="token" aria-label={'Remove ' + image.name}><ImagePlus size={15} />{image.name}<X size={14} /></button>}
                 {audio && <button type="button" onClick={() => setAudio(null)} className="token" aria-label={'Remove ' + audio.name}><AudioLines size={15} />{audio.name}<X size={14} /></button>}
               </div>}
+              {imagePreview && image && <img className="attachment-preview" src={imagePreview} alt="Attached photo preview" />}
+              {audioPreview && audio && <audio className="attachment-preview" src={audioPreview} controls preload="metadata" aria-label="Attached voice recording preview" />}
               <div className="form-grid">
                 <div><label className="label" htmlFor="location">Location <span>Optional</span></label>
                   <div className="field-icon"><MapPin size={17} /><input id="location" value={locationHint} maxLength={120} onChange={event => setLocationHint(event.target.value)} placeholder="Area or public landmark" /></div></div>
@@ -348,7 +373,7 @@ export function App() {
             </fieldset>
             <div className="form-action">
               <button className="primary" type="submit" disabled={busy || !online}><Activity size={18} />
-                {busy ? 'Working…' : edit ? 'Re-analyze report' : forward ? 'Check this forward' : 'Analyze report'} <ArrowRight size={18} /></button>
+                {busy ? 'Working…' : adding ? 'Save update' : edit ? 'Re-analyze report' : forward ? 'Check this forward' : 'Analyze report'} <ArrowRight size={18} /></button>
               {(text || image || audio || locationHint || warningArea || warningDate || consent) &&
                 <button className="secondary" type="button" disabled={busy} onClick={() => {
                   setText(''); setImage(null); setAudio(null); setLocationHint(''); setWarningArea('')
@@ -396,7 +421,7 @@ export function App() {
       {page === 'incident' && busy && <p role="status">Opening your private report…</p>}
       {shownResult && <section className="result-region" tabIndex={-1} ref={resultRegion} aria-label="Analysis result">
         {shownResult.id === 'demo-photo' && <figure className="photo-fixture"><img src="/flood-exercise.jpg" alt="Fictional illustration of floodwater covering a roadway" /><figcaption>Synthetic illustration · Daya Nagar exercise</figcaption></figure>}
-        <ResultView result={shownResult} outage={outage} onEdit={beginEdit}
+        <ResultView result={shownResult} outage={outage} onEdit={beginEdit} onUpdate={value => beginEdit(value, true)}
           onDelete={value => void removeReport(value)} onAnswer={openIncident} />
       </section>}
       <div className="prototype-note"><Info size={16} /><p>This is an unmonitored prototype. In a real emergency, call <a href="tel:112">112</a> directly.</p></div>

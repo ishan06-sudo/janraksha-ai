@@ -81,6 +81,9 @@ export function reduce(state: Simulation, action: Action): Simulation {
 export default function Operations() {
   const [state, dispatch] = useReducer(reduce, start)
   const [selected, setSelected] = useState('flood')
+  const [search, setSearch] = useState('')
+  const [severity, setSeverity] = useState('all')
+  const [reviewFilter, setReviewFilter] = useState('all')
   const [result, setResult] = useState<Result | null>(null)
   const [message, setMessage] = useState('')
   const [units, setUnits] = useState(6)
@@ -88,6 +91,11 @@ export default function Operations() {
   const incident = queue.find(item => item.id === selected)!
   const review = state.review[selected] ?? 'pending'
   const pending = queue.filter(item => !(item.id in state.review))
+  const visible = queue.filter(item =>
+    (severity === 'all' || item.rank === severity)
+    && (reviewFilter === 'all' || (state.review[item.id] ?? 'pending') === reviewFilter)
+    && (item.title + ' ' + item.area).toLowerCase().includes(search.trim().toLowerCase()),
+  )
   const matched = resources.filter(item => item.capability === 'Temporary shelter')
     .sort((a, b) => Number(b.area === incident.area) - Number(a.area === incident.area) || available(b, state) - available(a, state))
   const assignment = state.assignments[selected]
@@ -122,7 +130,19 @@ export default function Operations() {
     </div>
     <div className="ops-grid">
       <section className="ops-panel"><h2>Review queue</h2>
-        {queue.map(item => <button key={item.id} className="queue-row" aria-pressed={selected === item.id} onClick={() => select(item.id)}>
+        <div className="queue-filters">
+          <label>Find report <input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
+          <label>Severity <select value={severity} onChange={event => setSeverity(event.target.value)}>
+            <option value="all">All severities</option>
+            <option value="P0">Critical</option><option value="P1">High</option><option value="P2">Moderate</option>
+          </select></label>
+          <label>Review status <select value={reviewFilter} onChange={event => setReviewFilter(event.target.value)}>
+            <option value="all">All statuses</option>
+            {Object.entries(reviewLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select></label>
+        </div>
+        {visible.length === 0 && <p role="status">No exercise reports match these filters.</p>}
+        {visible.map(item => <button key={item.id} className="queue-row" aria-pressed={selected === item.id} onClick={() => select(item.id)}>
           <span className={'rank ' + item.rank.toLowerCase()}>{item.rank}</span><span><strong>{item.title}</strong><small>{item.area} · {reviewLabels[state.review[item.id] ?? 'pending']}</small></span>
         </button>)}</section>
       <section className="ops-panel"><h2>{incident.title}</h2><p>{incident.area} · {reviewLabels[review]}</p>
@@ -166,7 +186,9 @@ export default function Operations() {
           <span>{available(item, state)} / {item.capacity} available</span></li>)}</ul>
         <h3>Exercise audit</h3>
         {state.events.length ? <ol>{state.events.map((item, i) => <li key={i}>{item}</li>)}</ol> : <p>No exercise changes yet.</p>}
-        <button className="ops-button" onClick={() => { dispatch({type: 'reset'}); select('flood') }}>Reset exercise</button>
+        <button className="ops-button" onClick={() => {
+          dispatch({type: 'reset'}); select('flood'); setSearch(''); setSeverity('all'); setReviewFilter('all')
+        }}>Reset exercise</button>
       </section>
     </div>
     {result && result.id === 'demo-' + selected && <ResultView result={result} outage={false} onEdit={() => undefined} onDelete={() => undefined} />}

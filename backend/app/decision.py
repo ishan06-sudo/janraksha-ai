@@ -5,6 +5,20 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from .fallback import local_extract, worsening_road_flood
+from .hazards import (
+    BLOCKED_EXIT,
+    MEDICAL_URGENT,
+    ORDER,
+    current_clauses,
+    detect,
+    detect_intent,
+    incident_clauses,
+    is_active,
+    plan,
+    reported_count,
+    support_excerpt,
+    unique_needs,
+)
 from .models import (
     ActionPacket,
     Answer,
@@ -15,15 +29,18 @@ from .models import (
     FeedAlert,
     FollowUp,
     GeminiIssue,
+    Hazard,
+    IncidentEvent,
+    Intent,
     Result,
     Submission,
 )
-from .safety import ACCESS_CONDITION, REASSURANCE, assess_context, guidance_for, only_nonlive
+from .safety import ACCESS_CONDITION, REASSURANCE, assess_context
 
 ERS = "https://www.mha.gov.in/emergency-response-support-system-erss"
 FLOODS = "https://dgfscdhg.gov.in/urban-floods"
 NDMA = "https://sachet.ndma.gov.in/"
-POLICY = "IN-2.0"
+POLICY = "IN-3.0"
 IST = ZoneInfo("Asia/Kolkata")
 type Priority = Literal["P0", "P1", "P2", "P3", "UNKNOWN"]
 type Mode = Literal["incident", "forward", "simulation"]
@@ -59,17 +76,15 @@ def fold(text: str) -> str:
 def priority(report: Submission, extraction: Extraction | None, mode: Mode) -> tuple[Priority, str]:
     if mode == "forward":
         return "P3", "Forwarded information is reviewed as a claim. Immediate danger still warrants a call to 112."
-    if mode != "simulation" and only_nonlive(report.text):
+    if not is_active(report.text, mode):
         return "P3", "The report is presented as historical or hypothetical. No active incident is established."
     transcript = extraction.transcript if extraction and report.audio else ""
-    context = " ".join((report.text, transcript or ""))
-    if DANGER.search(NEGATED_DANGER.sub(" ", context)) or (extraction and extraction.reported_danger_signals):
+    context = " ".join(current_clauses("\n".join((report.text, transcript or ""))))
+    if DANGER.search(NEGATED_DANGER.sub(" ", context)):
         return "P0", "The report may describe immediate danger. The signal is unverified and warrants prompt attention."
     assessed = assess_context(context)
     if assessed and assessed[1] == "P0":
         return assessed[1], assessed[2]
-    if extraction and set(extraction.reported_assistance_requirements) & {"medical", "rescue", "shelter"}:
-        return "P1", "The reporter may need time-sensitive assistance."
     if extraction and extraction.incident_category == "flood" and worsening_road_flood(report.text):
         return "P1", "The report describes rising water and people or traffic exposed to the flooded road."
     if assessed:
@@ -81,17 +96,86 @@ def priority(report: Submission, extraction: Extraction | None, mode: Mode) -> t
 
 def next_question(
     category: Category, urgency: Priority, location: str | None, answers: list[Answer], danger_known: bool,
+    hazards: list[Hazard] | None = None, intent: Intent | None = None, evidence: list[Evidence] | None = None,
 ) -> FollowUp | None:
     addressed = {answer.question for answer in answers}
+    supported = " ".join(item.excerpt for item in evidence or [] if item.state == "USER_REPORTED")
+    options = ["Yes", "No", "Not sure", "Skip"]
+    kinds = {item.category for item in hazards or []}
+    if "breathing" not in addressed and "medical" in kinds and urgency in ("P0", "P1") and not re.search(
+        r"\b(?:breathing normally|cannot breathe|can't breathe|not breathing|no breathing)\b", supported, re.I,
+    ):
+        return FollowUp(id="breathing", prompt="Is the person breathing normally, if you already know?", options=options)
+    if "electrical_contact" not in addressed and "electrical" in kinds and intent == "electricity" and not re.search(
+        r"\b(?:still touching|in contact with|no one is touching|nobody is touching)\b", supported, re.I,
+    ):
+        return FollowUp(id="electrical_contact", prompt="From what you already know, is anyone still in contact with electricity?", options=options)
+    if "escape_obstructed" not in addressed and intent == "escape" and kinds and not re.search(
+        r"\b(?:blocked|clear|flooded|filled with smoke)\b.*\b(?:exits?|route|stairs?|stairwell)\b"
+        r"|\b(?:exits?|route|stairs?|stairwell)\b.*\b(?:blocked|clear|flooded|filled with smoke)\b",
+        supported, re.I,
+    ):
+        return FollowUp(id="escape_obstructed", prompt="Is the route blocked by a hazard you have already noticed?", options=options)
     if "danger" not in addressed and not danger_known and urgency in ("P0", "P1", "UNKNOWN"):
         prompt = (
             "Is anyone trapped, overcome by smoke or unable to get out safely?"
             if category == "fire" else "Is anyone trapped, seriously injured or in immediate danger?"
         )
-        return FollowUp(id="danger", prompt=prompt, options=["Yes", "No", "Not sure"])
+        return FollowUp(id="danger", prompt=prompt, options=options)
     if "location" not in addressed and not location and urgency != "P3":
-        return FollowUp(id="location", prompt="What area or public landmark can you share from where you are?", options=["Not sure"])
+        return FollowUp(id="location", prompt="What area or public landmark can you share from where you are?", options=["Not sure", "Skip"])
     return None
+
+
+def add_event(result: Result, previous: Result | None, kind: Literal["Initial report", "Clarification", "Additional evidence", "Correction"]) -> Result:
+    def event(value: Result, timestamp: datetime, label: Literal["Initial report", "Clarification", "Additional evidence", "Correction"]) -> IncidentEvent:
+        return IncidentEvent(version=value.version, timestamp=timestamp, kind=label, priority=value.priority,
+                             hazards=[item.category for item in value.hazards], verification=value.feed_state)
+    old = (previous.timeline or [event(previous, previous.created_at, "Initial report")]) if previous else []
+    return result.model_copy(update={"timeline": [*old, event(result, datetime.now(UTC), kind)][-20:]})
+
+
+def reported_obstruction(checks: list[Evidence], answers: list[Answer]) -> bool:
+    return any(answer.question == "escape_obstructed" and answer.answer == "Yes" for answer in answers) or any(
+        item.state == "USER_REPORTED" and any(BLOCKED_EXIT.search(part) for part in current_clauses(item.excerpt))
+        for item in checks
+    )
+
+
+def merge_update(previous: Result, update: Result) -> Result:
+    # Appended observations do not revoke prior observations. Corrections use
+    # the existing replacement endpoint when the reporter wants to supersede them.
+    evidence_by_id = {item.evidence_id: f"v{update.version}-{item.evidence_id}" for item in update.evidence if item.evidence_id}
+    fresh = [item.model_copy(update={"evidence_id": evidence_by_id.get(item.evidence_id or "")}) for item in update.evidence]
+    checks = [*previous.evidence, *fresh][-48:]
+    allowed = {item.evidence_id for item in checks}
+    hazards = {item.category: item for item in previous.hazards}
+    for item in update.hazards:
+        prior = hazards.get(item.category)
+        refs = list(dict.fromkeys([*(prior.evidence_ids if prior else []),
+                                  *(evidence_by_id.get(key, key) for key in item.evidence_ids)]))
+        priority_level = min(item.priority, prior.priority, key=ORDER.__getitem__) if prior else item.priority
+        hazards[item.category] = item.model_copy(update={"priority": priority_level, "evidence_ids": refs})
+    combined = [item.model_copy(update={"evidence_ids": [key for key in item.evidence_ids if key in allowed]})
+                for item in sorted(hazards.values(), key=lambda item: ORDER[item.priority])]
+    urgency = min(previous.priority, update.priority, key=ORDER.__getitem__)
+    category = previous.category if previous.category != "unknown" else update.category
+    intent = update.intent or previous.intent
+    actions, answer_now = plan(combined, category, urgency, update.mode, intent, urgency != "P3" or bool(combined),
+                               reported_obstruction(checks, previous.answers))
+    location = update.location or previous.location
+    danger_known = previous.danger_known or update.danger_known
+    return update.model_copy(update={
+        "category": category, "priority": urgency, "hazards": combined, "evidence": checks,
+        "state": "REVIEW_REQUIRED" if update.state == "READY" and urgency in ("P0", "P1") else update.state,
+        "priority_reason": previous.priority_reason if urgency == previous.priority else update.priority_reason,
+        "checklist": actions, "answer_now": answer_now, "intent": intent, "danger_known": danger_known,
+        "location": location, "answers": previous.answers, "needs": unique_needs([*previous.needs, *update.needs]),
+        "missing": [item for item in update.missing if item != "Area or nearby public landmark" or not location],
+        "people_count_basis": update.people_count_basis or previous.people_count_basis,
+        "people_affected": update.people_affected if update.people_count_basis else previous.people_affected,
+        "next_question": next_question(category, urgency, location, previous.answers, danger_known, combined, intent, checks),
+    })
 
 
 def apply_answer(result: Result, answer: Answer) -> Result:
@@ -100,27 +184,46 @@ def apply_answer(result: Result, answer: Answer) -> Result:
     reason = result.priority_reason
     location = result.location
     added = []
-    if answer.answer != "Not sure":
-        if answer.question == "danger" and answer.answer == "Yes":
+    confirmation = {
+        ("danger", "Yes"): "Reporter confirms someone is in immediate danger.",
+        ("breathing", "No"): "Reporter says the person is not breathing normally.",
+        ("electrical_contact", "Yes"): "Reporter says someone remains in contact with electricity.",
+        ("escape_obstructed", "Yes"): "Reporter says the escape route is blocked by a hazard.",
+    }.get((answer.question, answer.answer))
+    if answer.answer not in ("Not sure", "Skip"):
+        if confirmation:
             urgency = "P0"
-            reason = "The reporter said someone may be trapped, seriously injured or in immediate danger."
+            reason = confirmation
         if answer.question == "location":
             location = clean(answer.answer)
         added.append(Evidence(
-            claim="Location clarification" if answer.question == "location" else "Immediate danger clarification",
+            claim=confirmation or ("Location clarification" if answer.question == "location" else "Safety clarification"),
             excerpt=clean(answer.answer), state="USER_REPORTED", source_type="Follow-up answer", source_id="follow-up",
             source_timestamp=None, verified_at=datetime.now(UTC), geography=location or "Area unspecified",
             explanation="The reporter supplied this answer. Existing danger signals and source limitations still apply.",
             evidence_id=f"answer-{answer.question}", kind="person" if answer.question == "danger" else "other",
         ))
-    return result.model_copy(update={
+    checks = [*result.evidence, *added]
+    hazards = result.hazards
+    confirmed_category = {"breathing": "medical", "electrical_contact": "electrical"}.get(answer.question)
+    if confirmation and confirmed_category:
+        hazards = [
+            item.model_copy(update={"priority": "P0", "evidence_ids": [*item.evidence_ids, f"answer-{answer.question}"],
+                                    "escalations": [*item.escalations, confirmation]})
+            if item.category == confirmed_category else item for item in hazards
+        ]
+    actions, answer_now = plan(hazards, result.category, urgency, result.mode, result.intent, urgency != "P3" or bool(hazards),
+                               reported_obstruction(checks, answers))
+    revised = result.model_copy(update={
         "version": result.version + 1, "priority": urgency, "priority_reason": reason, "location": location,
-        "checklist": guidance_for(result.category, urgency, result.mode), "answers": answers,
-        "evidence": [*result.evidence, *added],
-        "next_question": next_question(result.category, urgency, location, answers, result.danger_known), "questions": [],
+        "checklist": actions, "answer_now": answer_now, "hazards": hazards, "answers": answers,
+        "evidence": checks,
+        "next_question": next_question(result.category, urgency, location, answers,
+                                       result.danger_known, hazards, result.intent, checks), "questions": [],
         "missing": [item for item in result.missing if item != "Area or nearby public landmark" or not location],
         "state": "REVIEW_REQUIRED" if urgency == "P0" and result.state != "NEEDS_RETRY" else result.state,
     })
+    return add_event(revised, result, "Clarification")
 
 
 def active_matches(
@@ -149,15 +252,17 @@ def analyze(
         used_fallback = extraction is not None
     category = extraction.incident_category if extraction else "unknown"
     transcript = extraction.transcript if extraction and report.audio else ""
-    assessed = assess_context(" ".join((report.text, transcript or "")))
-    if assessed and (category == "unknown" or assessed[1] == "P0"):
+    context_text = "\n".join((report.text, transcript or "", *(
+        extraction.image_observations if extraction and report.image else []
+    )))
+    assessed = assess_context(" ".join(current_clauses(context_text)))
+    if assessed and category == "unknown":
         category = assessed[0]
     urgency, why = priority(report, extraction, mode)
     location = report.location or (extraction.reported_location if extraction else None)
     reported_time = extraction.reported_event_time if extraction else None
     danger_known = bool(
-        KNOWN_PERSON_DANGER.search(NEGATED_DANGER.sub(" ", " ".join((report.text, transcript or ""))))
-        or (extraction and set(extraction.reported_danger_signals) & {"trapped", "serious_injury"}),
+        KNOWN_PERSON_DANGER.search(NEGATED_DANGER.sub(" ", " ".join(current_clauses(context_text)))),
     )
     observation = extraction.image_observations if extraction and report.image else []
     sources = {
@@ -170,13 +275,18 @@ def analyze(
     # Exact CAP area names can match a place explicitly present in the report.
     # A comma-delimited city is useful without guessing district or state membership.
     reported_area = report.location or (location if location and fold(location) in fold(report.text) else "")
-    if mode == "incident" and reported_area:
+    if mode == "incident" and reported_area and is_active(report.text or transcript or "", mode):
         current_date = now.astimezone(IST).date().isoformat()
         parts = [part.strip() for part in reported_area.split(",")]
         district_areas = [alias for part in parts for alias in DISTRICT_ALIASES.get(fold(part), ())]
         for area in dict.fromkeys((reported_area, *parts[1:], *district_areas)):
-            for item in active_matches(feed, area, current_date, category, now):
-                warnings.setdefault(item.external_id, item)
+            for warning_category in ("flood", "severe_weather"):
+                if category == warning_category or any(
+                    clause and support_excerpt(clause) and WARNING_TERMS[warning_category].search(clause)
+                    for clause in incident_clauses(context_text)
+                ):
+                    for item in active_matches(feed, area, current_date, warning_category, now):
+                        warnings.setdefault(item.external_id, item)
     for claim in extraction.extracted_claims if extraction else []:
         source = sources[claim.source_id]
         supported = source and fold(claim.excerpt) in fold(source)
@@ -210,23 +320,26 @@ def analyze(
                 warnings.setdefault(item.external_id, item)
     # Preserve contextual statements the model omitted without asserting their truth.
     if mode != "forward":
-        for sentence in re.split(r"(?<=[.!?])\s+", report.text):
-            excerpt = sentence.strip()[:360]
-            if not excerpt or any(fold(excerpt) in fold(item.excerpt) for item in checks if item.excerpt):
-                continue
-            opinion = REASSURANCE.search(excerpt)
-            resource = ACCESS_CONDITION.search(excerpt)
-            if opinion or resource:
-                checks.append(Evidence(
-                    claim=clean(excerpt[:180]), excerpt=clean(excerpt), state="USER_REPORTED",
-                    source_type="Text", source_id="report-text", source_timestamp=None, verified_at=now,
-                    geography=clean(location or "Area unspecified"), evidence_id=f"evidence-{len(checks) + 1}",
-                    kind="opinion" if opinion else "resource",
-                    explanation="Reported reassurance does not lower risk." if opinion else
-                    "A reported access condition does not establish a safe escape route.",
-                ))
-                if len(checks) >= 12:
+        source_types = {"report-text": "Text", "image-1": "Image observation", "audio-1": "Audio transcript"}
+        for source_id, content in sources.items():
+            for sentence in incident_clauses(content or ""):
+                excerpt = sentence.strip()[:360]
+                if len(checks) >= 18:
                     break
+                if any(item.source_id == source_id and fold(excerpt) in fold(item.excerpt) for item in checks):
+                    continue
+                opinion = REASSURANCE.search(excerpt)
+                resource = ACCESS_CONDITION.search(excerpt) and not support_excerpt(excerpt)
+                if opinion or resource or support_excerpt(excerpt):
+                    checks.append(Evidence(
+                        claim=clean(excerpt[:180]), excerpt=clean(excerpt), state="USER_REPORTED",
+                        source_type=source_types[source_id], source_id=source_id, source_timestamp=None, verified_at=now,
+                        geography=clean(location or "Area unspecified"), evidence_id=f"evidence-{len(checks) + 1}",
+                        kind="opinion" if opinion else "resource" if resource else "symptom" if MEDICAL_URGENT.search(excerpt) else "hazard",
+                        explanation="Reported reassurance does not lower risk." if opinion else
+                        "A reported access condition does not establish a safe escape route." if resource else
+                        "This excerpt was preserved from the attributed input for assessment.",
+                    ))
     for warning in warnings.values():
         checks.append(Evidence(
             claim=f"An official {warning.category.replace('_', ' ') if warning.category else 'area'} warning covers {warning.area}.",
@@ -248,10 +361,20 @@ def analyze(
         for left, right in extraction.conflicting_claims:
             if fold(left) != fold(right) and all(any(fold(side) in value for value in originals) for side in (left, right)):
                 conflicts.append((clean(left), clean(right)))
+    active = is_active(report.text or transcript or "", mode)
+    hazards = detect(checks, category, active) if mode != "forward" else []
+    if hazards and category not in {item.category for item in hazards}:
+        category = hazards[0].category
+    if active and hazards and ORDER[hazards[0].priority] < ORDER[urgency]:
+        urgency = hazards[0].priority
+        why = "The most urgent supporting evidence determines the overall severity."
+    intent = detect_intent(" ".join((report.text, transcript or "")), extraction.user_intent if extraction else None)
+    actions, answer_now = plan(hazards, category, urgency, mode, intent, active, reported_obstruction(checks, []))
+    people, count_basis = reported_count(context_text, extraction.reported_people_affected if extraction else None)
     missing = [clean(item) for item in extraction.missing_information] if extraction else []
     if not location:
         missing.insert(0, "Area or nearby public landmark")
-    if extraction and extraction.reported_people_affected is None and mode != "forward":
+    if extraction and not count_basis and mode != "forward":
         missing.append("Number of people affected, if known")
     return Result(
         id=identifier, created_at=created, version=version, mode=mode,
@@ -266,15 +389,18 @@ def analyze(
         "AI analysis is unavailable. The report has no extracted facts yet.",
         language=clean(extraction.original_language) if extraction and extraction.original_language != "auto" else None,
         location=clean(location) if location else None,
-        people_affected=extraction.reported_people_affected if extraction else None,
-        needs=extraction.reported_assistance_requirements if extraction else [],
+        people_affected=people, people_count_basis=clean(count_basis) if count_basis else None,
+        needs=unique_needs([*(extraction.reported_assistance_requirements if extraction else []),
+                            *(need for item in hazards for need in item.needs)]),
         priority=urgency, priority_reason=why, evidence=checks, conflicts=conflicts,
         missing=list(dict.fromkeys(missing)),
         questions=[],
-        next_question=next_question(category, urgency, location, [], danger_known) if mode == "incident" else None,
+        next_question=next_question(category, urgency, location, [], danger_known, hazards, intent, checks)
+        if mode == "incident" and active else None,
+        hazards=hazards, intent=intent, answer_now=answer_now, feed_issue=feed.issue,
         danger_known=danger_known,
         observations=[clean(item) for item in observation],
-        policy_version=POLICY, checklist=guidance_for(category, urgency, mode),
+        policy_version=POLICY, checklist=actions,
         feed_state="synthetic" if mode == "simulation" else feed.state,
         feed_checked_at=feed.checked_at if mode != "simulation" else None, warnings=list(warnings.values()),
     )
@@ -286,6 +412,7 @@ def packet(result: Result) -> ActionPacket:
         incident_id=result.id, category=result.category, priority=result.priority, timestamp=result.created_at,
         evidence_counts=dict(collections.Counter(item.state for item in result.evidence)),
         risk_basis=result.priority_reason, missing_count=len(result.missing), verification=result.feed_state,
+        hazards=[item.category for item in result.hazards],
         guidance=[item.text for item in result.checklist],
         official_links=list(dict.fromkeys(
             [item.url for item in result.warnings] + [item.url for item in result.checklist]

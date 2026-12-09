@@ -1,6 +1,6 @@
 # Build state
 
-**Current checkpoint** · The local build runs safety policy IN-2.0. Contextual escalation, immediate sourced actions, versioned follow-up answers and the selectable evidence view work on the updated reporting path. A live Gemini smoke report and the local test matrix passed. See the [engineering review](docs/ENGINEERING_REVIEW.md).
+**Current checkpoint** · The local build runs safety policy IN-3.0. It retains multiple hazards with separate severities, prioritizes compatible actions, and reassesses private reports when answers or new evidence are added. See the [enhancement report](docs/PRODUCT_ENHANCEMENT.md) for verification and release gates.
 
 **Implemented** · Citizen text/media intake, private sessions, Gemini SDK integration, deterministic priority and sourced guidance, NDMA CAP adapter and outage support, Evidence Passport, contradiction and forwarded-message flows, redacted sharing, static offline page, and five synthetic scenarios with an in-browser operations simulation.
 

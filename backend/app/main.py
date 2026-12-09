@@ -114,7 +114,7 @@ def create_app(
             "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
             "Referrer-Policy": "no-referrer", "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
             "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; "
-                                        "img-src 'self' blob:; font-src 'self'; connect-src 'self'; "
+                                        "img-src 'self' blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; "
                                         "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         })
         if cfg.production:
@@ -169,13 +169,13 @@ def create_app(
 
     async def submit(
         request: Request, key: str, mode: Literal["incident", "forward"],
-        identifier: str | None = None, version: int | None = None, retry: bool = False,
+        identifier: str | None = None, version: int | None = None, retry: bool = False, additional: bool = False,
     ) -> Result:
         access = sessions.require(request, mutation=True)
         if not re.fullmatch(r"[0-9a-zA-Z-]{16,80}", key):
             raise HTTPException(422, "A submission key is required.")
         flow: Workflow = request.app.state.flow
-        return await flow.submit(access, key, mode, await intake(request), identifier, version, retry)
+        return await flow.submit(access, key, mode, await intake(request), identifier, version, retry, additional)
 
     @app.post("/api/v1/incidents/analyze")
     async def create(request: Request, key: Annotated[str, Header(alias="Idempotency-Key")]) -> Result:
@@ -201,15 +201,15 @@ def create_app(
         return ready_result(await run_in_threadpool(flow.owned, sessions.require(request), identifier))
 
     async def replace(
-        request: Request, identifier: str, key: str, version: int, retry: bool,
+        request: Request, identifier: str, key: str, version: int, retry: bool, additional: bool = False,
     ) -> Result:
         access = sessions.require(request, mutation=True)
         flow: Workflow = request.app.state.flow
         record = await run_in_threadpool(flow.owned, access, identifier)
         current = ready_result(record)
-        if current.mode == "simulation":
+        if current.mode == "simulation" or (additional and current.mode != "incident"):
             raise HTTPException(404, "Report not found.")
-        return await submit(request, key, current.mode, identifier, version, retry)
+        return await submit(request, key, current.mode, identifier, version, retry, additional)
 
     @app.post("/api/v1/incidents/{identifier}/clarifications")
     async def clarify(
@@ -241,6 +241,13 @@ def create_app(
             raise HTTPException(422, "Enter a valid clarification.") from None
         flow: Workflow = request.app.state.flow
         return await run_in_threadpool(flow.answer, access, identifier, version, value)
+
+    @app.post("/api/v1/incidents/{identifier}/updates")
+    async def update_incident(
+        request: Request, identifier: ReportID, key: Annotated[str, Header(alias="Idempotency-Key")],
+        version: Annotated[int, Header(alias="If-Match", ge=1)],
+    ) -> Result:
+        return await replace(request, identifier, key, version, retry=False, additional=True)
 
     @app.get("/api/v1/incidents/{identifier}/action-packet")
     async def action_packet(request: Request, identifier: ReportID) -> ActionPacket:

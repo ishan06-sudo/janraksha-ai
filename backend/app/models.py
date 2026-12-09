@@ -11,9 +11,12 @@ Category = Literal[
 ]
 Danger = Literal["trapped", "serious_injury", "active_fire", "rising_water", "live_electricity"]
 Need = Literal["medical", "rescue", "shelter", "food", "water", "transport", "other"]
+PriorityLevel = Literal["P0", "P1", "P2", "P3", "UNKNOWN"]
+Intent = Literal["escape", "water_crossing", "electricity", "medical", "resources", "verify", "other"]
+QuestionID = Literal["danger", "location", "breathing", "escape_obstructed", "electrical_contact"]
 ClaimKind = Literal[
     "area_warning", "observed_condition", "person", "infrastructure", "instruction", "opinion",
-    "resource", "hazard", "timeline", "other",
+    "resource", "hazard", "symptom", "timeline", "other",
 ]
 SourceID = Literal["report-text", "image-1", "audio-1"]
 WarningCategory = Literal["flood", "severe_weather", "fire"]
@@ -54,6 +57,7 @@ class Extraction(StrictModel):
     conflicting_claims: list[tuple[Short, Short]] = Field(max_length=4)
     missing_information: list[Short] = Field(max_length=5)
     clarification_questions: list[Short] = Field(max_length=4)
+    user_intent: Intent | None = None
 
     @field_validator("reported_event_time")
     @classmethod
@@ -125,16 +129,43 @@ class Guidance(StrictModel):
     text: str
     source: str
     url: str
+    action_id: str = ""
+    group: Literal["immediate", "when_safe", "avoid", "communicate", "secondary"] = "immediate"
+    hazard_ids: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    conditions: str | None = None
+
+
+class Hazard(StrictModel):
+    id: str
+    category: Category
+    subtype: str
+    priority: PriorityLevel
+    status: Literal["reported", "inferred"]
+    evidence_ids: list[str]
+    exposure: list[str]
+    escalations: list[str]
+    uncertainty: str
+    needs: list[Need]
+
+
+class IncidentEvent(StrictModel):
+    version: int
+    timestamp: datetime
+    kind: Literal["Initial report", "Clarification", "Additional evidence", "Correction"]
+    priority: PriorityLevel
+    hazards: list[Category]
+    verification: FeedState | Literal["synthetic"]
 
 
 class FollowUp(StrictModel):
-    id: Literal["danger", "location"]
+    id: QuestionID
     prompt: Short
     options: list[str]
 
 
 class Answer(StrictModel):
-    question: Literal["danger", "location"]
+    question: QuestionID
     answer: Short
 
 
@@ -169,6 +200,12 @@ class Result(StrictModel):
     next_question: FollowUp | None = None
     answers: list[Answer] = Field(default_factory=list)
     danger_known: bool = False
+    hazards: list[Hazard] = Field(default_factory=list)
+    intent: Intent | None = None
+    answer_now: str | None = None
+    people_count_basis: str | None = None
+    timeline: list[IncidentEvent] = Field(default_factory=list)
+    feed_issue: str | None = None
 
 
 class ActionPacket(StrictModel):
@@ -183,4 +220,5 @@ class ActionPacket(StrictModel):
     risk_basis: str = ""
     missing_count: int = 0
     verification: FeedState | Literal["synthetic"] = "not_applicable"
+    hazards: list[Category] = Field(default_factory=list)
     note: str

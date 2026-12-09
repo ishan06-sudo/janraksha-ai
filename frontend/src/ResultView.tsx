@@ -1,11 +1,25 @@
 import { Check, ChevronDown, Clipboard, Download, ExternalLink, ListChecks, Printer, Share2, Shield, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { api, categories, download, feedLabels, geminiIssues, mutation, packetText, severityLabels, stamp, states } from './api'
+import { api, categories, download, feedLabels, geminiIssues, languageNames, mutation, needNames, packetText, responseOptions, severityLabels, stamp, states } from './api'
+import { EvidenceGraph } from './EvidenceGraph'
 import type { Packet, Result } from './api'
 
-export function ResultView({result, outage, onEdit, onDelete, onAnswer}: {
+const groups = [
+  ['immediate', 'Act now'], ['avoid', 'Avoid'], ['when_safe', 'When safe'],
+  ['communicate', 'Tell responders'], ['secondary', 'Additional needs'],
+] as const
+
+const sourceIssues: Record<string, string> = {
+  network: 'The server could not connect to the public alert source.',
+  format: 'The provider returned a response the app could not read as an alert feed.',
+  upstream: 'The alert source returned an error.',
+  partial: 'Some alert entries could not be checked.',
+}
+
+export function ResultView({result, outage, onEdit, onDelete, onAnswer, onUpdate}: {
   result: Result; outage: boolean; onEdit: (result: Result) => void; onDelete: (result: Result) => void
   onAnswer?: (result: Result) => void
+  onUpdate?: (result: Result) => void
 }) {
   const [packet, setPacket] = useState<Packet | null>(null)
   const [shareNote, setShareNote] = useState('')
@@ -13,19 +27,28 @@ export function ResultView({result, outage, onEdit, onDelete, onAnswer}: {
   const [answerText, setAnswerText] = useState('')
   const [answerNote, setAnswerNote] = useState('')
   const [answering, setAnswering] = useState(false)
-  const [node, setNode] = useState<number | null>(null)
+  const [includeLocation, setIncludeLocation] = useState(false)
+  const [handoverNote, setHandoverNote] = useState('')
   useEffect(() => {
     setPacket(null); setShareNote(''); setConfirmDelete(false)
-    setAnswerText(''); setAnswerNote(''); setNode(null)
+    setAnswerText(''); setAnswerNote(''); setIncludeLocation(false); setHandoverNote('')
   }, [result])
   const synthetic = result.mode === 'simulation'
   const local = result.analysis_status === 'local_fallback'
   const sourceIncomplete = !['available', 'synthetic', 'not_applicable'].includes(result.feed_state)
   const next = result.next_question
-  const selectedEvidence = node === null ? undefined : result.evidence[node]
-  const relatedAction = selectedEvidence?.kind === 'resource' && result.category === 'fire'
-    && /\b(?:lift|elevator|stairs?|stairway|exit)\b/i.test(selectedEvidence.excerpt)
-    ? result.checklist.find(item => /\bstairs\b/i.test(item.text)) : undefined
+  const hazards = result.hazards ?? []
+  const weather = hazards.some(item => item.category === 'flood' || item.category === 'severe_weather')
+    || result.category === 'flood' || result.category === 'severe_weather'
+  const count = result.people_count_basis ?? result.people_affected ?? 'Unknown'
+  const handover = [
+    'JANRAKSHA · Reported emergency handover',
+    'Area: ' + (includeLocation && result.location ? result.location : 'Give your location directly to the call handler.'),
+    'Reported hazards: ' + (hazards.map(item => categories[item.category]).join(', ') || categories[result.category]),
+    'People affected: ' + count,
+    'Help requested: ' + (result.needs.map(item => needNames[item] ?? item).join(', ') || 'Describe the help needed.'),
+    'Details are user reported. Call 112 for immediate danger.',
+  ].join('\n')
 
   async function answer(value: string) {
     if (!next || !value.trim() || answering || !onAnswer) return
@@ -67,7 +90,7 @@ export function ResultView({result, outage, onEdit, onDelete, onAnswer}: {
   return <article className="card result-card">
     <header className="result-header"><div className="section-icon"><ListChecks size={24} /></div><div>
       <div className="eyebrow">{synthetic ? 'Fictional simulation' : 'Private analysis'} · Version {result.version}</div>
-      <h2>{synthetic ? 'Scenario result' : 'Analysis and next steps'}</h2>
+      {synthetic ? <h2>Scenario result</h2> : <h1>Analysis and next steps</h1>}
       <p>{result.analysis_status === 'gemini' ? 'Structured by ' + result.model : synthetic
         ? 'Synthetic extraction · no live provider call' : local
         ? 'Local text analysis · Gemini unavailable' : 'Gemini analysis unavailable · safety guidance remains active'}</p>
@@ -79,11 +102,25 @@ export function ResultView({result, outage, onEdit, onDelete, onAnswer}: {
       <div><h3>{severityLabels[result.priority] ?? 'Unknown'} severity</h3><p>{result.priority_reason}</p></div>
     </section>
     <section className="result-section immediate-actions"><h3>Immediate safety actions</h3>
-      <ol className="checklist">{result.checklist.map(item =>
-        <li key={item.text}><Check size={16} /><span>{item.text} <a href={item.url}>{item.source}</a></span></li>)}</ol>
       <a className="emergency-call" href="tel:112">Call 112</a>
+      {result.answer_now && <p className="direct-answer"><strong>Answer to your question</strong><br />{result.answer_now}</p>}
+      {groups.map(([id, label]) => {
+        const items = result.checklist.filter(item => (item.group ?? 'immediate') === id)
+        return items.length > 0 && <div key={id} className="action-group"><h4>{label}</h4>
+          <ol className="checklist">{items.map(item => <li key={item.text}><Check size={16} />
+            <span>{item.text} {item.conditions && <small className="action-condition">{item.conditions}</small>}
+              <a href={item.url}>{item.source}</a></span></li>)}</ol></div>
+      })}
       <small className="policy-version">Safety policy {result.policy_version}</small>
     </section>
+    {hazards.length > 0 && <section className="result-section"><h3>Detected hazards</h3>
+      <div className="hazard-grid">{hazards.map(hazard => <article key={hazard.id} className={'hazard-card level-' + hazard.priority.toLowerCase()}>
+        <div><strong>{categories[hazard.category]}</strong><span>{severityLabels[hazard.priority]}</span></div>
+        <p>{hazard.subtype} · {hazard.evidence_ids.length} supporting {hazard.evidence_ids.length === 1 ? 'excerpt' : 'excerpts'}</p>
+        {hazard.exposure.length > 0 && <p>Reported exposure · {hazard.exposure.join(', ')}</p>}
+        <small>{hazard.uncertainty}</small>
+      </article>)}</div>
+    </section>}
     {next && onAnswer && !synthetic && <section className="result-section"><h3>One detail that may help</h3>
       <p>{next.prompt} Answer only with what you already know.</p>
       <div className="actions">{next.options.map(option =>
@@ -98,9 +135,9 @@ export function ResultView({result, outage, onEdit, onDelete, onAnswer}: {
       {local && <p>Details and excerpts come from the submitted text. Reports with photos or audio need Gemini to interpret those attachments.</p>}
       <dl className="facts"><div><dt>Category</dt><dd>{categories[result.category]}</dd></div>
         <div><dt>Reported area</dt><dd>{result.location ?? 'Unknown'}</dd></div>
-        <div><dt>People affected</dt><dd>{result.people_affected ?? 'Unknown'}</dd></div>
-        <div><dt>Input language</dt><dd>{result.language ?? 'Unknown'}</dd></div>
-        {!!result.needs.length && <div><dt>Reported needs</dt><dd>{result.needs.join(', ')}</dd></div>}</dl>
+        <div><dt>People affected</dt><dd>{count}</dd></div>
+        <div><dt>Input language</dt><dd>{result.language ? languageNames[result.language.toLowerCase()] ?? result.language : 'Unknown'}</dd></div>
+        {!!result.needs.length && <div><dt>Reported needs</dt><dd>{result.needs.map(item => needNames[item] ?? item).join(', ')}</dd></div>}</dl>
     </section>
     {result.conflicts.length > 0 && <section className="result-section"><h3>Contradiction radar</h3>
       {result.conflicts.map(([one, two], index) => <div key={index} className="conflict"><q>{one}</q><span>vs.</span><q>{two}</q></div>)}
@@ -108,24 +145,7 @@ export function ResultView({result, outage, onEdit, onDelete, onAnswer}: {
     </section>}
     <section className="result-section"><h3><Shield size={19} /> Evidence passport</h3>
       {!result.evidence.length && <p>No claim-level evidence could be extracted.</p>}
-      {result.evidence.length > 0 && <details className="evidence intelligence">
-        <summary>Evidence Intelligence Graph</summary>
-        <div className="graph" aria-label="Evidence connections">
-          <div className="graph-group"><strong>Input sources</strong><p>{[...new Set(result.evidence.map(item => item.source_type))].join(' · ')}</p></div>
-          <div className="graph-group"><strong>Evidence</strong><div className="actions">
-            {result.evidence.map((item, index) => <button key={item.evidence_id ?? index} className="secondary"
-              aria-pressed={node === index} onClick={() => setNode(index)}>{item.kind?.replaceAll('_', ' ') ?? 'Claim'} {index + 1}</button>)}
-          </div></div>
-          <div className="graph-group"><strong>Assessment and actions</strong><p>{categories[result.category]} · {severityLabels[result.priority]} severity</p>
-            <p>{result.conflicts.length} reported conflicts · {result.checklist.length} sourced safety actions</p></div>
-        </div>
-        {selectedEvidence && <div className="evidence-details" aria-live="polite">
-          <strong>{selectedEvidence.claim}</strong><blockquote>{selectedEvidence.excerpt || 'No matching excerpt'}</blockquote>
-          <p>{selectedEvidence.source_type} · {states[selectedEvidence.state]}</p>
-          <p>{selectedEvidence.explanation}</p>
-          {relatedAction && <p>{relatedAction.text} <a href={relatedAction.url}>{relatedAction.source}</a></p>}
-        </div>}
-      </details>}
+      {result.evidence.length > 0 && <EvidenceGraph key={result.id + ':' + result.version} result={result} />}
       {result.evidence.map((entry, index) => <details key={entry.source_id + index} className="evidence">
         <summary><span>{entry.claim}{entry.kind && <small className="evidence-kind">{entry.kind.replaceAll('_', ' ')}</small>}</span><span className={'state ' + (entry.state === 'OFFICIALLY_CORROBORATED' ? 'corroborated' : '')}>
           {states[entry.state]}</span><ChevronDown size={17} /></summary>
@@ -140,20 +160,50 @@ export function ResultView({result, outage, onEdit, onDelete, onAnswer}: {
     </section>
     <section className="result-section"><h3>Verification</h3><p>{feedLabels[result.feed_state] ?? result.feed_state}.
       {result.feed_checked_at && ' Last successful check ' + stamp(result.feed_checked_at) + '.'}</p>
-      {result.warnings.length > 0 && <ul>{result.warnings.map(item => <li key={item.external_id}><a href={item.url}>{item.headline}</a> · {item.authority}</li>)}</ul>}
+      {result.feed_issue && sourceIssues[result.feed_issue] && <p>{sourceIssues[result.feed_issue]}</p>}
+      {result.warnings.length > 0 && <ul>{result.warnings.map(item => <li key={item.external_id}>
+        <a href={item.url}>{item.headline}</a> · {item.authority} · {item.area}.
+        {' Valid ' + stamp(item.effective) + ' to ' + stamp(item.expires) + '. An area warning does not confirm the incident.'}
+      </li>)}</ul>}
       {sourceIncomplete ? <p>Verification is incomplete. Check the <a href="https://sachet.ndma.gov.in/">official NDMA portal</a> for current warnings.</p>
         : result.warnings.length === 0 && result.feed_state !== 'not_applicable' && <p>The checked sample contained no matching area warning. Check the <a href="https://sachet.ndma.gov.in/">official NDMA portal</a> for current warnings.</p>}
+      {!synthetic && weather && <p>For local weather warnings, open <a href="https://mausam.imd.gov.in/">India Meteorological Department</a>. This report does not include a live IMD check.</p>}
+      {result.mode === 'forward' && <p>Keep this message unverified until the issuer, affected area, and warning date are confirmed.</p>}
     </section>
     <details className="result-section"><summary>Resources and report details</summary>
       <p><a href="tel:112">India emergency services · 112</a></p>
+      {responseOptions(result).map(item => <div className="response-option" key={item.id}>
+        <strong>{item.name}</strong>
+        {item.hazards.length > 0 && <small>{item.hazards.map(category => categories[category]).join(' · ')}</small>}
+        <p>{item.detail}</p><a href={item.url}>Official information</a>
+      </div>)}
       <p>Local facility availability and routes are unverified.</p>
       {result.missing.length > 0 && <><h3>Missing details</h3><ul>{result.missing.map(item => <li key={item}>{item}</li>)}</ul></>}
       {result.answers && result.answers.length > 0 && <><h3>Saved clarifications</h3><ul>{result.answers.map(item =>
-        <li key={item.question}>{item.question === 'danger' ? 'Immediate danger' : 'Location'} · {item.answer}</li>)}</ul></>}
+        <li key={item.question}>{item.question.replaceAll('_', ' ')} · {item.answer}</li>)}</ul></>}
     </details>
+    {!!result.timeline?.length && <section className="result-section"><h3>Incident timeline</h3>
+      <ol className="incident-timeline">{[...result.timeline].reverse().map(event => <li key={event.version}>
+        <strong>Version {event.version} · {event.kind.replaceAll('_', ' ')}</strong>
+        <p>{stamp(event.timestamp)} · {severityLabels[event.priority]} severity · {event.hazards.map(item => categories[item]).join(', ') || 'Unclassified'}</p>
+        <small>{feedLabels[event.verification] ?? event.verification}</small>
+      </li>)}</ol>
+    </section>}
+    {!synthetic && result.mode === 'incident' && <details className="result-section"><summary>Emergency handover</summary>
+      <p>Review what you would tell the call handler.</p>
+      {result.location && <label className="toggle"><input type="checkbox" checked={includeLocation}
+        onChange={event => setIncludeLocation(event.target.checked)} /> Include the reported area</label>}
+      <pre className="handover-text">{handover}</pre>
+      <button className="secondary" onClick={async () => {
+        try { await navigator.clipboard.writeText(handover); setHandoverNote('Handover copied.') }
+        catch { setHandoverNote('Clipboard unavailable. You can select and copy the preview.') }
+      }}><Clipboard size={16} /> Copy handover</button>
+      {handoverNote && <p role="status">{handoverNote}</p>}
+    </details>}
     <section className="result-section"><h3>Action packet</h3>
       <p>Preview the redacted packet before copying or sharing.</p>
       <div className="actions"><button className="secondary" onClick={() => void prepare()}><Share2 size={16} /> Preview packet</button>
+        {result.mode === 'incident' && onUpdate && <button className="secondary" onClick={() => onUpdate(result)}>Add incident update</button>}
         {!synthetic && <button className="secondary" onClick={() => onEdit(result)}>{result.state === 'NEEDS_RETRY' ? 'Retry analysis' : 'Correct report'}</button>}
         {!synthetic && <button className="quiet-danger" onClick={() => setConfirmDelete(!confirmDelete)}>Delete report</button>}</div>
       {confirmDelete && <div className="confirm"><p>Permanently remove this report and its stored versions?</p>
