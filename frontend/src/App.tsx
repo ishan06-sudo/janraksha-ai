@@ -6,7 +6,7 @@ import {
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, attachment, feedLabels, mutation } from './api'
-import type { Feed, Result, Status } from './api'
+import type { Feed, Guidance, Result, Status } from './api'
 import { ResultView } from './ResultView'
 
 const Operations = lazy(() => import('./Operations'))
@@ -85,6 +85,7 @@ function Trust() {
 }
 
 export function App() {
+  const [earlyActions, setEarlyActions] = useState<Guidance[]>([])
   const [[page, incident], setRoute] = useState(route)
   const [online, setOnline] = useState(navigator.onLine)
   const [text, setText] = useState('')
@@ -172,7 +173,18 @@ export function App() {
     controller.current = request
     setBusy(true)
     setMessage('')
+    setEarlyActions([])
     try {
+      if (page === 'report' && text.trim()) {
+        await mutation<Guidance[]>('/incidents/triage', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({text, consent: true}),
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(2000)]),
+        }).then(actions => {
+          if (controller.current === request) setEarlyActions(actions)
+        }).catch(() => {})
+      }
+      if (request.signal.aborted) throw new Error('Analysis cancelled.')
       const body = JSON.stringify({
         text, location: locationHint, language, consent,
         warning_area: page === 'verify' ? warningArea : '', warning_date: page === 'verify' ? warningDate : '',
@@ -195,6 +207,7 @@ export function App() {
         : error instanceof Error ? error.message : 'Analysis is unavailable.')
     } finally {
       controller.current = null
+      setEarlyActions([])
       setBusy(false)
     }
   }
@@ -215,6 +228,8 @@ export function App() {
     setMessage('')
     if (!file) return
     if (file.size > 3_000_000) { setMessage('Choose a file under 3 MB.'); return }
+    const allowed = kind === 'photo' ? /\.(jpe?g|png)$/i : /\.wav$/i
+    if (!allowed.test(file.name)) { setMessage(kind === 'photo' ? 'Choose a JPEG or PNG image.' : 'Choose a WAV recording.'); return }
     if (kind === 'photo') setImage(file)
     else setAudio(file)
   }
@@ -271,9 +286,10 @@ export function App() {
           <div className="eyebrow"><span></span>{page === 'operations' ? 'Synthetic exercise' : 'Emergency intelligence · India'}</div>
           <h1>{title}</h1><p>{descriptor}</p>
         </div>
-        <span className={'connection ' + (online ? '' : 'offline')} role="status"><span></span>{online ? 'Online' : 'Offline'}</span>
+        <span className={'connection ' + (online ? '' : 'offline')} role="status">
+          {online ? 'Browser connection detected' : 'Browser offline'}</span>
       </section>
-      <Emergency />
+      {page !== 'incident' && <Emergency />}
       {!online && <div className="banner warning"><Info size={19} /> Online analysis is unavailable. <a href="/offline.html">Open offline safety guidance</a>.</div>}
       {message && <div role="alert" className="banner warning"><TriangleAlert size={19} />{message}</div>}
       {compose && <div className="layout">
@@ -291,7 +307,9 @@ export function App() {
                 <button type="button" aria-pressed={channel === 'photo'} onClick={() => setChannel('photo')}><ImagePlus size={17} /> Photo{image && <span className="has-file" aria-label="attached" />}</button>
                 <button type="button" aria-pressed={channel === 'voice'} onClick={() => setChannel('voice')}><AudioLines size={17} /> Voice{audio && <span className="has-file" aria-label="attached" />}</button>
               </div>
-              <label className="label" htmlFor="report-text">{forward ? 'What does the message say?' : 'What happened?'}</label>
+              <div className="field-heading"><label className="label" htmlFor="report-text">
+                {forward ? 'What does the message say?' : 'What happened?'}</label>
+                {text && <button type="button" className="text-button" onClick={() => setText('')}>Clear text</button>}</div>
               <div className="textarea-wrap">
                 <textarea id="report-text" ref={textField} value={text} maxLength={12000}
                   onChange={event => setText(event.target.value)}
@@ -330,10 +348,20 @@ export function App() {
             </fieldset>
             <div className="form-action">
               <button className="primary" type="submit" disabled={busy || !online}><Activity size={18} />
-                {busy ? 'Working…' : edit ? 'Re-analyze report' : forward ? 'Check this forward' : 'Analyze & verify'} <ArrowRight size={18} /></button>
+                {busy ? 'Working…' : edit ? 'Re-analyze report' : forward ? 'Check this forward' : 'Analyze report'} <ArrowRight size={18} /></button>
+              {(text || image || audio || locationHint || warningArea || warningDate || consent) &&
+                <button className="secondary" type="button" disabled={busy} onClick={() => {
+                  setText(''); setImage(null); setAudio(null); setLocationHint(''); setWarningArea('')
+                  setWarningDate(''); setConsent(false); setChannel('text'); setLanguage('auto'); setMessage('')
+                }}>Clear all</button>}
               {controller.current && <button type="button" className="secondary" onClick={() => controller.current?.abort()}>Stop waiting</button>}
               <span className="secure"><LockKeyhole size={14} /> Private session</span>
             </div>
+            {earlyActions.length > 0 && <section className="result-section" aria-live="polite">
+              <h3>Initial safety guidance</h3>
+              <ol className="checklist">{earlyActions.map(item => <li key={item.text}>
+                <span>{item.text} <a href={item.url}>{item.source}</a></span></li>)}</ol>
+            </section>}
           </form>
         </section>
         <aside className="sidebar">
@@ -368,7 +396,8 @@ export function App() {
       {page === 'incident' && busy && <p role="status">Opening your private report…</p>}
       {shownResult && <section className="result-region" tabIndex={-1} ref={resultRegion} aria-label="Analysis result">
         {shownResult.id === 'demo-photo' && <figure className="photo-fixture"><img src="/flood-exercise.jpg" alt="Fictional illustration of floodwater covering a roadway" /><figcaption>Synthetic illustration · Daya Nagar exercise</figcaption></figure>}
-        <ResultView result={shownResult} outage={outage} onEdit={beginEdit} onDelete={value => void removeReport(value)} />
+        <ResultView result={shownResult} outage={outage} onEdit={beginEdit}
+          onDelete={value => void removeReport(value)} onAnswer={openIncident} />
       </section>}
       <div className="prototype-note"><Info size={16} /><p>This is an unmonitored prototype. In a real emergency, call <a href="tel:112">112</a> directly.</p></div>
     </main>

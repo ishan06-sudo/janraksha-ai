@@ -1,6 +1,7 @@
 import re
 
 from .models import Category, Claim, ClaimKind, Extraction, Submission, WarningCategory
+from .safety import ACCESS_CONDITION, REASSURANCE
 
 # Capture only a short, explicitly written place name. Never infer a city from a landmark.
 PLACE = re.compile(
@@ -48,7 +49,10 @@ def local_extract(report: Submission, forward: bool) -> Extraction | None:
     claims: list[Claim] = []
     for item in statements[:6]:
         original = item.strip()
-        kind: ClaimKind = "area_warning" if forward and WARNING.search(original) else "observed_condition"
+        kind: ClaimKind = (
+            "area_warning" if forward and WARNING.search(original) else "opinion" if REASSURANCE.search(original)
+            else "resource" if ACCESS_CONDITION.search(original) else "observed_condition"
+        )
         claims.append(Claim(
             kind=kind, statement=original[:180], excerpt=original[:360], source_id="report-text",
             warning_category=warning_categories.get(category) if kind == "area_warning" else None,

@@ -123,7 +123,20 @@
   .result-card{padding:24px;overflow-wrap:anywhere}
   .result-header{margin-bottom:20px}
   .priority-panel{display:flex;gap:12px;align-items:flex-start;border:1px solid #ece0b9;background:#fdf6e6;color:#59440d;border-radius:10px;padding:15px}
-  .priority-panel.critical{border-color:#eed0cb;background:#fff2ee;color:#832f29}
+  .priority-panel.level-p0{border-color:#eed0cb;background:#fff2ee;color:#832f29}
+  .priority-panel.level-p1{border-color:#ead5ad;background:#fff7e8;color:#6e4114}
+  .priority-panel.level-p3,.priority-panel.level-unknown{border-color:#dbe2dd;background:#f1f5f2;color:#344a40}
+  .priority-panel h3{text-transform:capitalize}
+  .immediate-actions{margin-top:12px;padding-top:12px}
+  .policy-version{margin-inline-start:10px}
+  .field-heading{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+  .text-button{border:0;background:none;color:#205c4c;font:inherit;text-decoration:underline;padding:2px 0}
+  .evidence-kind{display:block;color:#52675e;font-weight:500;text-transform:capitalize}
+  .graph{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,1fr);gap:8px;padding-block:8px}
+  .graph-group{min-width:0;background:#edf4ef;border-radius:8px;padding:10px;overflow-wrap:anywhere}
+  .graph-group button[aria-pressed=true]{outline:2px solid #267260}
+  .connection:not(.offline){background:#eef3ef;color:#344a40;border-color:#dbe2dd}
+  @media(max-width:740px){.graph{grid-template-columns:1fr}}
   .priority-panel p{margin-top:5px}
   .result-section{border-top:1px solid #e2eae2;margin-top:19px;padding-top:17px}
   .result-section h3{margin-bottom:8px;font-size:1.1rem}
@@ -197,9 +210,9 @@
     .topbar-inner{gap:12px}
     nav a{padding:8px;font-size:.82rem}
   }
-  @media(max-width:840px){
+  @media(max-width:1050px){
     .topbar-inner{flex-wrap:wrap;min-height:0;padding:10px 0 7px;gap:6px}
-    nav{order:3;width:100%;overflow:auto;padding:3px 1px 4px}
+    nav{order:3;width:100%;flex-wrap:wrap;padding:3px 1px 4px}
     nav a{min-height:41px}
     .workspace{padding-top:25px}
     .layout{gap:14px;grid-template-columns:minmax(0,1.65fr) minmax(245px,1fr)}

@@ -1,5 +1,7 @@
 # Verification report
 
+The latest emergency-workflow regression results are recorded in the [engineering review](docs/ENGINEERING_REVIEW.md). The table below preserves the earlier Gemini and deployment checkpoint evidence.
+
 Local runs used Windows PowerShell, Python 3.14.4, Node 26.14.0 and installed Chrome. See [the Windows runbook](docs/BEGINNER_RUNBOOK.md) for reproduction.
 
 | Check | Status | Evidence |

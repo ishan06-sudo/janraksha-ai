@@ -5,6 +5,7 @@ import secrets
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 import httpx
@@ -19,10 +20,10 @@ from starlette.requests import ClientDisconnect
 
 from .alerts import SOURCE, Sachet
 from .config import Settings
-from .decision import packet
+from .decision import analyze, packet
 from .demo import DEMOS, demo_result
 from .gemini import AIProvider, Gemini
-from .models import ActionPacket, Feed, Result, Submission
+from .models import ActionPacket, Answer, Feed, Guidance, Result, Submission
 from .security import COOKIE, SESSION_SECONDS, Sessions
 from .store import FirestoreStore, SQLiteStore, Store
 from .workflow import DB_FAILURES, Workflow, bounded_json, ready_result
@@ -180,6 +181,16 @@ def create_app(
     async def create(request: Request, key: Annotated[str, Header(alias="Idempotency-Key")]) -> Result:
         return await submit(request, key, "incident")
 
+    @app.post("/api/v1/incidents/triage")
+    async def triage(request: Request) -> list[Guidance]:
+        sessions.require(request, mutation=True)
+        source = await intake(request)
+        if source.image or source.audio:
+            raise HTTPException(422, "Initial safety triage accepts text only.")
+        view = analyze("preview", 1, datetime.now(UTC), "incident", source, None, None,
+                       Feed(state="not_applicable", checked_at=None, alerts=[]))
+        return view.checklist
+
     @app.post("/api/v1/misinformation/check")
     async def check(request: Request, key: Annotated[str, Header(alias="Idempotency-Key")]) -> Result:
         return await submit(request, key, "forward")
@@ -213,6 +224,23 @@ def create_app(
         version: Annotated[int, Header(alias="If-Match", ge=1)],
     ) -> Result:
         return await replace(request, identifier, key, version, True)
+
+    @app.post("/api/v1/incidents/{identifier}/answers")
+    async def answer(
+        request: Request, identifier: ReportID, version: Annotated[int, Header(alias="If-Match", ge=1)],
+    ) -> Result:
+        access = sessions.require(request, mutation=True)
+        try:
+            body = bytearray()
+            async for chunk in request.stream():
+                if len(body) + len(chunk) > 2048:
+                    raise HTTPException(413, "That clarification is too long.")
+                body.extend(chunk)
+            value = Answer.model_validate_json(bytes(body))
+        except (ValueError, ClientDisconnect):
+            raise HTTPException(422, "Enter a valid clarification.") from None
+        flow: Workflow = request.app.state.flow
+        return await run_in_threadpool(flow.answer, access, identifier, version, value)
 
     @app.get("/api/v1/incidents/{identifier}/action-packet")
     async def action_packet(request: Request, identifier: ReportID) -> ActionPacket:

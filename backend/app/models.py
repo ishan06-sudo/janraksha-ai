@@ -7,18 +7,21 @@ Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
 Excerpt = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=360)]
 Category = Literal[
     "flood", "severe_weather", "fire", "road", "infrastructure", "medical",
-    "stranded", "electrical", "relief", "unknown",
+    "stranded", "electrical", "relief", "gas", "earthquake", "chemical", "unknown",
 ]
 Danger = Literal["trapped", "serious_injury", "active_fire", "rising_water", "live_electricity"]
 Need = Literal["medical", "rescue", "shelter", "food", "water", "transport", "other"]
-ClaimKind = Literal["area_warning", "observed_condition", "person", "infrastructure", "instruction", "other"]
+ClaimKind = Literal[
+    "area_warning", "observed_condition", "person", "infrastructure", "instruction", "opinion",
+    "resource", "hazard", "timeline", "other",
+]
 SourceID = Literal["report-text", "image-1", "audio-1"]
 WarningCategory = Literal["flood", "severe_weather", "fire"]
 GeminiIssue = Literal[
     "missing_key", "credentials", "quota", "model_access", "request_rejected",
     "timeout", "connection", "upstream", "invalid_response",
 ]
-FeedState = Literal["available", "partial", "stale", "unavailable", "disabled"]
+FeedState = Literal["available", "partial", "stale", "unavailable", "disabled", "not_applicable"]
 
 
 class StrictModel(BaseModel):
@@ -114,12 +117,25 @@ class Evidence(StrictModel):
     geography: str
     explanation: str
     official_alert: FeedAlert | None = None
+    evidence_id: str | None = None
+    kind: ClaimKind | None = None
 
 
 class Guidance(StrictModel):
     text: str
     source: str
     url: str
+
+
+class FollowUp(StrictModel):
+    id: Literal["danger", "location"]
+    prompt: Short
+    options: list[str]
+
+
+class Answer(StrictModel):
+    question: Literal["danger", "location"]
+    answer: Short
 
 
 class Result(StrictModel):
@@ -150,6 +166,9 @@ class Result(StrictModel):
     feed_state: FeedState | Literal["synthetic"]
     feed_checked_at: datetime | None = None
     warnings: list[FeedAlert]
+    next_question: FollowUp | None = None
+    answers: list[Answer] = Field(default_factory=list)
+    danger_known: bool = False
 
 
 class ActionPacket(StrictModel):
@@ -161,4 +180,7 @@ class ActionPacket(StrictModel):
     evidence_counts: dict[str, int]
     guidance: list[str]
     official_links: list[str]
+    risk_basis: str = ""
+    missing_count: int = 0
+    verification: FeedState | Literal["synthetic"] = "not_applicable"
     note: str

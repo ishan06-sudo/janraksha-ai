@@ -12,10 +12,12 @@ from starlette.concurrency import run_in_threadpool
 
 from .alerts import Sachet
 from .config import Settings
-from .decision import analyze
+from .decision import analyze, apply_answer
+from .fallback import local_extract
 from .gemini import AIProvider, ExtractionUnavailable
 from .media import InvalidMedia, normalize_audio, normalize_image
-from .models import Extraction, GeminiIssue, Result, Submission
+from .models import Answer, Extraction, Feed, GeminiIssue, Result, Submission
+from .safety import assess_context
 from .security import Access, Sessions
 from .store import Record, Store
 
@@ -143,18 +145,18 @@ class Workflow:
                 return existing
             extraction: Extraction | None = None
             gemini_issue: GeminiIssue | None = "missing_key" if self.ai is None else None
-            feed_task = asyncio.create_task(self.alerts.get())
-            try:
-                if self.ai:
-                    try:
-                        extraction = await self.ai.extract(report, image, audio)
-                    except ExtractionUnavailable as exc:
-                        gemini_issue = exc.reason
-                feed = await feed_task
-            finally:
-                if not feed_task.done():
-                    feed_task.cancel()
-                    await asyncio.gather(feed_task, return_exceptions=True)
+            if self.ai:
+                try:
+                    extraction = await self.ai.extract(report, image, audio)
+                except ExtractionUnavailable as exc:
+                    gemini_issue = exc.reason
+            context = extraction or local_extract(report, forward=mode == "forward")
+            assessed = assess_context(report.text)
+            category = assessed[0] if assessed and assessed[1] == "P0" else context.incident_category if context else "unknown"
+            applicable = mode == "forward" or bool(
+                category in ("flood", "severe_weather") and (report.location or (context and context.reported_location)),
+            )
+            feed = await self.alerts.get() if applicable else Feed(state="not_applicable", checked_at=None, alerts=[])
 
             previous = ready_result(record) if record.get("result") else None
             result = analyze(
@@ -185,6 +187,27 @@ class Workflow:
                 raise HTTPException(404, "Report not found in this private session.")
             return None, None
         self.store.change("incident-" + identifier, drop)
+
+    def answer(self, access: Access, identifier: str, version: int, answer: Answer) -> Result:
+        def update(record: Record | None) -> tuple[Record, Result]:
+            if not record or record["owner"] != access.owner:
+                raise HTTPException(404, "Report not found in this private session.")
+            current = ready_result(record)
+            if current.version == version + 1 and current.answers and current.answers[-1] == answer and not record["lease"]:
+                return record, current
+            if current.version != version or record["lease"]:
+                raise HTTPException(409, "Open the latest report before submitting a clarification.")
+            question = current.next_question
+            if not question or question.id != answer.question:
+                raise HTTPException(422, "That clarification is no longer needed.")
+            if question.id == "danger" and answer.answer not in question.options:
+                raise HTTPException(422, "Choose one of the provided answers.")
+            revised = apply_answer(current, answer)
+            record["history"] = (record["history"] + [record["result"]])[-2:]
+            record["result"] = revised.model_dump_json()
+            return record, revised
+
+        return self.store.change("incident-" + identifier, update)
 
 
 def bounded_json(data: bytes) -> Submission:

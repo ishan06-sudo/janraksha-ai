@@ -11,9 +11,9 @@ test('desktop reporting, transparent provider fallback and private refresh', asy
   const report = page.getByRole('textbox', {name: 'What happened?'})
   await report.fill('Heavy rain caused waterlogging near Patia Square, Bhubaneswar. People are trying to cross the flooded road and the water level has been increasing.')
   await page.getByRole('checkbox', {name: 'I agree to send this input to Gemini for analysis.'}).check()
-  await page.getByRole('button', {name: 'Analyze & verify'}).click()
+  await page.getByRole('button', {name: 'Analyze report'}).click()
   await expect(page.getByRole('heading', {name: 'Analysis and next steps'})).toBeVisible()
-  await expect(page.getByText('Urgent assistance', {exact: true})).toBeVisible()
+  await expect(page.getByRole('heading', {name: 'High severity'})).toBeVisible()
   await expect(page.getByText('Patia Square, Bhubaneswar', {exact: true})).toBeVisible()
   await expect(page.getByText('Local text analysis · Gemini unavailable', {exact: true})).toBeVisible()
   await expect(page.getByText('User reported', {exact: true}).first()).toBeVisible()
@@ -28,6 +28,50 @@ test('desktop reporting, transparent provider fallback and private refresh', asy
   await expect(page.getByRole('alert')).toContainText('private session')
   expect(page.url()).toBe(privateURL)
   expect(errors).toEqual([])
+})
+
+test('smoke guidance and versioned answers are reachable without provider access', async ({page}) => {
+  await page.goto('/')
+  await page.getByRole('textbox', {name: 'What happened?'}).fill(
+    'Black smoke is filling the kitchen and spreading to our corridor. A neighbour says it is nothing serious. The lift is working.',
+  )
+  await page.getByRole('checkbox', {name: 'I agree to send this input to Gemini for analysis.'}).check()
+  await page.getByRole('button', {name: 'Analyze report'}).click()
+  await expect(page.getByRole('heading', {name: 'Critical severity'})).toBeVisible()
+  await expect(page.getByText('Use the stairs', {exact: false})).toBeVisible()
+  await expect(page.getByText('External warning check not applicable.', {exact: false})).toBeVisible()
+  await page.getByText('Evidence Intelligence Graph', {exact: true}).click()
+  await page.getByRole('button', {name: /^resource /i}).click()
+  await expect(page.locator('.intelligence')).toContainText('Avoid the lift')
+  await page.getByRole('button', {name: 'Not sure', exact: true}).click()
+  await expect(page.getByText('Private analysis · Version 2', {exact: true})).toBeVisible()
+  await expect(page.getByRole('heading', {name: 'Critical severity'})).toBeVisible()
+})
+
+test('brand and navigation fit at common viewport widths', async ({page}) => {
+  for (const width of [360, 390, 768, 1024, 1366, 1920]) {
+    await page.setViewportSize({width, height: 900})
+    await page.goto('/')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    await expect(page.getByRole('link', {name: 'JANRAKSHA AI', exact: true})).toBeVisible()
+  }
+})
+
+test('text and attachments can be cleared independently or together', async ({page}) => {
+  await page.goto('/')
+  const report = page.getByRole('textbox', {name: 'What happened?'})
+  await report.fill('Photo from the reporting exercise.')
+  await page.getByRole('button', {name: 'Photo', exact: true}).click()
+  await page.getByLabel('Add a photo or screenshot').setInputFiles('public/flood-exercise.jpg')
+  await expect(page.getByRole('button', {name: 'Remove flood-exercise.jpg'})).toBeVisible()
+  await page.getByRole('button', {name: 'Clear text', exact: true}).click()
+  await expect(report).toBeEmpty()
+  await expect(page.getByRole('button', {name: 'Remove flood-exercise.jpg'})).toBeVisible()
+  await report.fill('Keep this text when I remove the photo.')
+  await page.getByRole('button', {name: 'Remove flood-exercise.jpg'}).click()
+  await expect(report).toHaveValue('Keep this text when I remove the photo.')
+  await page.getByRole('button', {name: 'Clear all', exact: true}).click()
+  await expect(report).toBeEmpty()
 })
 
 test('mobile synthetic scenarios, simulated outage and offline guidance', async ({page, context}) => {

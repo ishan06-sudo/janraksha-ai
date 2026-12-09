@@ -1,6 +1,6 @@
 # Build state
 
-**Current checkpoint** · Windows-native local implementation. Live Gemini processed the Patia Square waterlogging report after correcting schema version handling. Local text triage remains available during a provider failure.
+**Current checkpoint** · The local build runs safety policy IN-2.0. Contextual escalation, immediate sourced actions, versioned follow-up answers and the selectable evidence view work on the updated reporting path. A live Gemini smoke report and the local test matrix passed. See the [engineering review](docs/ENGINEERING_REVIEW.md).
 
 **Implemented** · Citizen text/media intake, private sessions, Gemini SDK integration, deterministic priority and sourced guidance, NDMA CAP adapter and outage support, Evidence Passport, contradiction and forwarded-message flows, redacted sharing, static offline page, and five synthetic scenarios with an in-browser operations simulation.
 
