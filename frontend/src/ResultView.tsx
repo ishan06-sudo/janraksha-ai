@@ -144,7 +144,21 @@ export function ResultView({result, outage, onEdit, onDelete, onAnswer, onUpdate
       {answerNote && <p role="alert">{answerNote}</p>}
     </section>}
     <section className="result-section"><h3>Incident summary</h3><p>{result.summary}</p>
-      {local && <p>Details and excerpts come from the submitted text. Reports with photos or audio need Gemini to interpret those attachments.</p>}
+      {local && (
+  <div className="banner warning" role="status">
+    <TriangleAlert size={19} />
+    <div>
+      <strong>Limited local analysis</strong>
+      <p>
+        Gemini is unavailable. Local text analysis may
+        miss hazards, especially in regional or mixed
+        languages. Photos and audio require Gemini.
+        An undetected hazard does not mean the situation
+        is safe.
+      </p>
+    </div>
+  </div>
+)}
       <dl className="facts"><div><dt>Category</dt><dd>{categories[result.category]}</dd></div>
         <div><dt>Reported area</dt><dd>{result.location ?? 'Unknown'}</dd></div>
         <div><dt>People affected</dt><dd>{count}</dd></div>

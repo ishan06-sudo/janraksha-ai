@@ -36,7 +36,19 @@ function Emergency() {
   return <div className="emergency">
     <div className="emergency-copy"><span className="danger-icon"><TriangleAlert size={22} /></span>
       <div><strong>Is anyone in immediate danger?</strong>
-        <p>Call India’s emergency number for police, fire or ambulance.</p></div></div>
+        <p>Call India’s emergency number for police, fire or ambulance.</p>
+
+<p lang="hi">
+  तत्काल खतरे में 112 पर कॉल करें।
+</p>
+
+<p lang="or">
+  ତୁରନ୍ତ ବିପଦରେ ୧୧୨ ନମ୍ବରକୁ ଫୋନ୍ କରନ୍ତୁ।
+</p>
+
+<p lang="bn">
+  তাৎক্ষণিক বিপদে ১১২ নম্বরে ফোন করুন।
+</p></div></div>
     <a href="tel:112" className="emergency-call"><Phone size={17} /> Call 112 <ArrowUpRight size={16} /></a>
   </div>
 }
@@ -356,11 +368,19 @@ export function App() {
                   <div className="field-icon"><MapPin size={17} /><input id="location" value={locationHint} maxLength={120} onChange={event => setLocationHint(event.target.value)} placeholder="Area or public landmark" /></div></div>
                 <div><label className="label" htmlFor="language">Report language</label>
                   <select id="language" value={language} onChange={event => setLanguage(event.target.value)}>
-                    <option value="auto">Auto-detect</option>
-                    <option value="English">English (en)</option>
-                    <option value="Hindi">Hindi (hi)</option>
-                    {['Odia', 'Bengali', 'Hinglish'].map(item => <option key={item}>{item}</option>)}
-                  </select></div>
+                    <option value="auto">Auto-detect / स्वतः पहचान</option>
+<option value="English" lang="en">English (en)</option>
+<option value="Hindi" lang="hi">हिन्दी — Hindi (hi)</option>
+<option value="Odia" lang="or">ଓଡ଼ିଆ — Odia (or)</option>
+<option value="Bengali" lang="bn">বাংলা — Bengali (bn)</option>
+<option value="Hinglish">Hinglish — Hindi + English</option>
+</select>
+<p className="hint">
+  Write or speak in your preferred language.
+  Structured guidance is primarily in English.
+  Local fallback recognition is limited.
+</p>
+</div>
               </div>
               {forward && <div className="form-grid">
                 <div><label className="label" htmlFor="warning-area">Claimed warning area <span>Optional</span></label>
