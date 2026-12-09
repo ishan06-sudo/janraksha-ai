@@ -219,7 +219,14 @@ def plan(
     base = guidance_for("unknown", severity, mode)
     if mode == "forward" or not active:
         return base, None
-    ranked = [item for item in hazards if item.category != "relief"]
+    ranked = sorted(
+    (item for item in hazards if item.category != "relief"),
+    key=lambda item: (
+        ORDER[item.priority],
+        item.category != primary,
+        item.category,
+    ),
+)
     ids = [item.id for item in ranked]
     evidence = list(dict.fromkeys(e for item in ranked for e in item.evidence_ids))
     actions = [base[0].model_copy(update={"action_id": "contact-112", "hazard_ids": ids, "evidence_ids": evidence})]
@@ -300,6 +307,16 @@ def plan(
         answer = "Report the urgent danger and location first. Then tell responders which supplies or help are needed. Local availability is unverified."
     elif intent == "other":
         answer = actions[0].text if severity == "P0" else next((item.text for item in actions[1:] if item.group == "avoid"), None)
+    action_order = {
+    "immediate": 0,
+    "avoid": 1,
+    "communicate": 2,
+    "when_safe": 3,
+    "secondary": 4,
+    }
+
+    actions.sort(key=lambda item: action_order[item.group])
+
     return actions, answer
 
 
