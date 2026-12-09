@@ -176,7 +176,9 @@ class Sachet:
             now = datetime.now(UTC)
             try:
                 async with asyncio.timeout(11):
-                    ids = rss_ids(await self.get_document(RSS))[:12]
+                    all_ids = rss_ids(await self.get_document(RSS))
+                    truncated = len(all_ids) > 12
+                    ids = all_ids[:12]
                     docs = await asyncio.gather(*(
                         self.get_document(f"{SOURCE}{CAP_PATH}?identifier={item}") for item in ids
                     ), return_exceptions=True)
@@ -207,8 +209,8 @@ class Sachet:
                     raise failures[0]
                 active = [alert for key, alert in records.items() if (key[0], key[1]) not in revised]
                 self.snapshot = Feed(
-                    state="partial" if failures else "available", checked_at=now, attempted_at=now,
-                    issue="partial" if failures else None, alerts=active[:30],
+                    state="partial" if failures or truncated else "available", checked_at=now, attempted_at=now,
+                    issue="partial" if failures or truncated else None, alerts=active[:30],
                 )
                 self.next_check = monotonic() + (60 if failures else 300)
             except XML_FAILURES as exc:

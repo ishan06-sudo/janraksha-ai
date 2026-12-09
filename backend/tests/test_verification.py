@@ -248,3 +248,56 @@ def test_rendered_ndma_index_keeps_cap_documents_as_the_source(tmp_path):
 def test_generic_html_page_is_rejected():
     with pytest.raises(ValueError, match="Unrecognized SACHET"):
         rss_ids(b"<html><body>Service unavailable</body></html>")
+
+@pytest.mark.parametrize(
+    ("count", "expected_state"),
+    [
+        (1, "available"),
+        (12, "available"),
+        (13, "partial"),
+        (20, "partial"),
+    ],
+)
+def test_bounded_feed_coverage(
+    tmp_path, count, expected_state
+):
+    ids = [
+        str(123450 + i)
+        for i in range(count)
+    ]
+
+    fetched = []
+
+    def fetch(request):
+        if str(request.url) == RSS:
+            return httpx.Response(
+                200, content=rss_xml(*ids)
+            )
+
+        identifier = request.url.params["identifier"]
+        fetched.append(identifier)
+
+        return httpx.Response(
+            200,
+            content=cap_xml(identifier=identifier),
+        )
+
+    app = create_app(
+        Settings(local_db=tmp_path / "coverage.db"),
+        alert_transport=httpx.MockTransport(fetch),
+    )
+
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/v1/official-alerts"
+        )
+
+        assert response.status_code == 200
+
+        payload = response.json()
+
+        assert payload["state"] == expected_state
+        assert len(fetched) == min(count, 12)
+
+        if count > 12:
+            assert payload["issue"] == "partial"
