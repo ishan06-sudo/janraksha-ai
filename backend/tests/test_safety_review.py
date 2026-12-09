@@ -213,3 +213,58 @@ def test_supported_attachment_can_submit_without_text(client, kind):
             wav.writeframes(b"\x00\x00" * 100)
     response = submit(client, "", **{kind: base64.b64encode(data.getvalue()).decode()})
     assert response.status_code == 200
+@pytest.mark.parametrize("text", [
+    "Electrical sockets are almost underwater.",
+    "Several power outlets are submerged.",
+    "Our electrical panel is partially submerged.",
+    "Electricity is still on, and some electrical sockets are almost underwater.",
+])
+def test_submerged_electrical_hazards(text):
+    result = analyze(
+        "electrical-test",
+        1,
+        datetime.now(UTC),
+        "incident",
+        Submission(text=text, consent=True),
+        None,
+        None,
+        Feed(
+            state="not_applicable",
+            checked_at=None,
+            alerts=[]
+        ),
+    )
+
+    hazards = {item.category: item for item in result.hazards}
+
+    assert "electrical" in hazards
+    assert hazards["electrical"].priority == "P0"
+    assert result.priority == "P0"
+    assert hazards["electrical"].evidence_ids
+
+
+@pytest.mark.parametrize("text", [
+    "Electrical sockets are not underwater.",
+    "No electrical sockets are submerged.",
+    "A neighbour says electrical sockets are underwater.",
+])
+def test_unconfirmed_electrical_hazards(text):
+    result = analyze(
+        "electrical-negative-test",
+        1,
+        datetime.now(UTC),
+        "incident",
+        Submission(text=text, consent=True),
+        None,
+        None,
+        Feed(
+            state="not_applicable",
+            checked_at=None,
+            alerts=[]
+        ),
+    )
+
+    assert not any(
+        item.category == "electrical"
+        for item in result.hazards
+    )

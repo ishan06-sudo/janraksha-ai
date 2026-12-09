@@ -56,6 +56,17 @@ APPROX = re.compile(
     r"|\b\d{1,5}\s*(?:–|-|to)\s*\d{1,5}\s+(?:people|persons|occupants|residents|children|adults|passengers)\b",
     re.I,
 )
+WET_ELECTRICAL = re.compile(
+    r"(?:^|[,;]\s*(?:and\s+)?)\s*"
+    r"(?:(?:the|some|our|several|a|an)\s+)?"
+    r"(?:electrical\s+|power\s+)?"
+    r"(?:sockets?|outlets?|wires?|cables?|panels?)\s+"
+    r"(?:is|are|has been|have been)\s+"
+    r"(?:(?:almost|partially|completely|fully)\s+)?"
+    r"(?:underwater|submerged|flooded|"
+    r"covered (?:by|with) (?:water|floodwater))\b",
+    re.I,
+)
 
 PATTERNS: dict[Category, tuple[str, re.Pattern[str], re.Pattern[str], list[Need]]] = {
     category: (category.replace("_", " "), re.compile(hazard, re.I), re.compile(escalation, re.I), [])
@@ -117,8 +128,15 @@ def assistance(text: str) -> list[Need]:
 
 
 def matches_category(text: str, category: Category) -> bool:
-    return category in PATTERNS and bool(PATTERNS[category][1].search(NEGATED.sub(" ", DENIED.sub(" ", text))))
+    cleaned = NEGATED.sub(" ", DENIED.sub(" ", text))
 
+    if category == "electrical" and WET_ELECTRICAL.search(cleaned):
+        return True
+
+    return (
+        category in PATTERNS
+        and bool(PATTERNS[category][1].search(cleaned))
+    )
 
 def support_excerpt(text: str) -> bool:
     return any(matches_category(text, category) for category in PATTERNS)
@@ -144,7 +162,11 @@ def detect(evidence: list[Evidence], primary: Category, active: bool) -> list[Ha
                 r"|\b(?:wire|socket|outlet|cable|panel)\w*\b.{0,60}\b(?:water|wet|flood\w*|spark\w*|arcing)\b",
                 combined, re.I,
             )
-            urgent = bool(wet_contact)
+            urgent = bool(wet_contact) or any(
+                WET_ELECTRICAL.search(clause)
+                for item in hits
+                for clause in current_clauses(item.excerpt)
+            )
             rationale = "The report places electrical equipment near water or describes active arcing."
         exposure = combined
         if category == "flood" and not urgent:
