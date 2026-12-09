@@ -109,14 +109,57 @@ def evidence_role(text: str) -> str:
         return "question"
     return "observation"
 
+LOW_SUPPLY_PATTERNS: dict[Need, re.Pattern[str]] = {
+    "water": re.compile(
+        r"^\s*(?:(?:our|the|their)\s+)?"
+        r"(?:drinking|clean|safe|bottled)\s+water"
+        r"(?:\s+supplies)?\s+(?:is|are)\s+"
+        r"(?:(?:almost|nearly)\s+)?"
+        r"(?:finished|exhausted|depleted|running low|running out)\b"
+        r"|^\s*we\s+are\s+running\s+low\s+on\s+"
+        r"(?:drinking|clean|safe|bottled)\s+water\b",
+        re.I,
+    ),
+    "food": re.compile(
+        r"^\s*(?:(?:our|the|their)\s+)?"
+        r"food(?:\s+supplies)?\s+(?:is|are)\s+"
+        r"(?:(?:almost|nearly)\s+)?"
+        r"(?:finished|exhausted|depleted|running low|running out)\b"
+        r"|^\s*we\s+are\s+running\s+low\s+on\s+food\b",
+        re.I,
+    ),
+}
 
-def assistance(text: str) -> list[Need]:
-    if not REQUEST_NEED.search(text) or re.search(r"\b(?:no one needs|don't need|does not need|no need for)\b", text, re.I):
+
+def reported_shortages(text: str) -> list[Need]:
+    if evidence_role(text) != "observation" or only_nonlive(text):
         return []
-    return [need for need, cue in NEED_CUES.items() if cue.search(text)]
+
+    return [
+        need
+        for need, pattern in LOW_SUPPLY_PATTERNS.items()
+        if pattern.search(text)
+    ]
+def assistance(text: str) -> list[Need]:
+    shortages = reported_shortages(text)
+
+    if not REQUEST_NEED.search(text) or re.search(
+        r"\b(?:no one needs|don't need|does not need|no need for)\b",
+        text,
+        re.I,
+    ):
+        return shortages
+
+    return list(dict.fromkeys([
+        *shortages,
+        *(need for need, cue in NEED_CUES.items()
+          if cue.search(text)),
+    ]))
 
 
 def matches_category(text: str, category: Category) -> bool:
+    if category == "relief" and reported_shortages(text):
+        return True
     return category in PATTERNS and bool(PATTERNS[category][1].search(NEGATED.sub(" ", DENIED.sub(" ", text))))
 
 
